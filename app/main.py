@@ -15,7 +15,7 @@ import config  # noqa: E402
 from mapper import Mapper  # noqa: E402
 
 APP = "Bengo Pad"
-VERSION = "0.8.1"
+VERSION = "0.8.2"
 
 try:
     ctypes.windll.shcore.SetProcessDpiAwareness(2)
@@ -735,6 +735,9 @@ class App:
             return
 
         def done(ok):
+            if ok is None:          # PS5 did not answer: ask again in a moment
+                self.root.after(4000, self._refresh_account)
+                return
             self.linked = ok
             self._paint_info()
         self._bg(lambda: rp.is_linked(host, user), done, quiet=True)

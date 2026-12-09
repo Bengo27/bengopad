@@ -9,7 +9,7 @@ import warnings
 warnings.filterwarnings("ignore", message="av not installed")
 
 from pyremoteplay.device import RPDevice          # noqa: E402
-from pyremoteplay.ddp import search               # noqa: E402
+from pyremoteplay import ddp as _ddp                # noqa: E402
 from pyremoteplay.oauth import get_login_url, get_user_account  # noqa: E402
 from pyremoteplay.profile import format_user_account  # noqa: E402
 from pyremoteplay.stream_packets import FeedbackHeader  # noqa: E402
@@ -18,8 +18,30 @@ _LOGGER = logging.getLogger("bengo.rp")
 TICK = 0.004  # 250 Hz
 
 
+# Only one PS5 lookup at a time: all lookups use the same local UDP port, and
+# if two run together one of them gets the other's answer (or none at all).
+DDP_LOCK = threading.RLock()
+_orig_search = _ddp.search
+
+
+def _locked_search(*args, **kwargs):
+    with DDP_LOCK:
+        return _orig_search(*args, **kwargs)
+
+
+_ddp.search = _locked_search   # get_status() / RPDevice use this too
+
+
 def find_consoles() -> list:
-    return [d for d in search() if d.get("host-ip")]
+    return [d for d in _ddp.search() if d.get("host-ip")]
+
+
+def _status(dev, tries=3):
+    for _ in range(tries):
+        if dev.get_status():
+            return True
+        time.sleep(0.3)
+    return False
 
 
 def login_url() -> str:
@@ -42,8 +64,8 @@ def add_psn_account(redirect_url: str) -> str:
 
 def link_console(host: str, user: str, pin: str):
     dev = RPDevice(host)
-    if not dev.get_status():
-        raise RuntimeError("PS5 not found at that address. Is it on?")
+    if not _status(dev):
+        raise RuntimeError(f"No answer from the PS5 at {host}. Is it on and on the same network?")
     if not dev.register(user, pin.replace(" ", ""), timeout=5.0):
         raise RuntimeError("Linking failed. Check the PIN (it changes every few minutes).")
 
@@ -51,8 +73,8 @@ def link_console(host: str, user: str, pin: str):
 def is_linked(host: str, user: str) -> bool:
     try:
         dev = RPDevice(host)
-        if not dev.get_status():
-            return False
+        if not _status(dev, 2):
+            return None   # unknown (no answer), not "not linked"
         return user in dev.get_users()
     except Exception:  # pylint: disable=broad-except
         return False
@@ -166,7 +188,7 @@ class Link:
         try:
             self.device = RPDevice(host)
             self.on_status("Looking for PS5...")
-            if not self.device.get_status():
+            if not _status(self.device):
                 return "PS5 not reachable"
             if not self.device.is_on:
                 self.on_status("Waking PS5 from rest mode...")
