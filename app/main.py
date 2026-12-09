@@ -15,7 +15,7 @@ import config  # noqa: E402
 from mapper import Mapper  # noqa: E402
 
 APP = "Bengo Pad"
-VERSION = "0.8.0"
+VERSION = "0.8.1"
 
 try:
     ctypes.windll.shcore.SetProcessDpiAwareness(2)
@@ -68,11 +68,14 @@ def card(parent, **kw):
 def flat_button(parent, text, command, primary=False, **kw):
     bg = ACCENT if primary else CARD
     fg = "white" if primary else INK
-    b = tk.Button(parent, text=text, command=command, bg=bg, fg=fg, bd=0,
+    b = tk.Button(parent, text=text, command=command, bg=bg, fg=fg,
+                  bd=0 if primary else 1, relief="flat" if primary else "solid",
                   activebackground=ACCENT_HI if primary else PAD,
                   activeforeground=fg, font=(FONT, 11, "bold" if primary else "normal"),
-                  padx=16, pady=6, cursor="hand2", relief="flat",
-                  highlightbackground=LINE, highlightthickness=0 if primary else 1, **kw)
+                  padx=16, pady=6, cursor="hand2", highlightthickness=0, **kw)
+    if not primary:
+        b.bind("<Enter>", lambda _e: b.config(bg=PAD))
+        b.bind("<Leave>", lambda _e: b.config(bg=CARD))
     return b
 
 
@@ -682,9 +685,17 @@ class App:
             def done(found):
                 for d in found or []:
                     self.consoles[d["host-ip"]] = d
+                found_ips = [d["host-ip"] for d in found or []]
                 ips = list(self.consoles)
                 self.host_box.config(values=ips)
-                if not self.host_var.get() and ips:
+                cur = self.host_var.get().strip()
+                if cur and cur not in found_ips and len(found_ips) == 1 \
+                        and not self.link.connected:
+                    self.host_var.set(found_ips[0])   # the PS5 got a new IP
+                    self.consoles.pop(cur, None)
+                    self.host_box.config(values=list(self.consoles))
+                    self._host_changed()
+                elif not self.host_var.get() and ips:
                     self.host_var.set(ips[0])
                     self._host_changed()
                 self._paint_top_status()
