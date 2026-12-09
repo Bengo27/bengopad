@@ -15,7 +15,7 @@ import config  # noqa: E402
 from mapper import Mapper  # noqa: E402
 
 APP = "Bengo Pad"
-VERSION = "1.3.0"
+VERSION = "1.3.1"
 
 try:
     ctypes.windll.shcore.SetProcessDpiAwareness(2)
@@ -134,10 +134,29 @@ class App:
         self._check_updates()
 
     def _check_updates(self):
-        """Look for a new version now and every 5 minutes."""
-        if not self._update:
-            self._bg(lambda: updater.check(VERSION), self._update_found, quiet=True)
-        self.root.after(5 * 60 * 1000, self._check_updates)
+        """Look for a new version now and every 2 minutes (always the newest one)."""
+        self._bg(lambda: updater.check(VERSION), self._update_found, quiet=True)
+        self.root.after(2 * 60 * 1000, self._check_updates)
+
+    def check_updates_now(self):
+        self.upd_status.config(text="Checking…", fg=MUTED)
+
+        def done(res):
+            if res:
+                self._update_found(res)
+                self.upd_status.config(text=f"Version {res[0]} is available — click the green "
+                                       "Update button at the top.", fg=GREEN)
+            else:
+                self.upd_status.config(text=f"You have the newest version ({VERSION}).", fg=MUTED)
+
+        def fail():
+            try:
+                return updater.check(VERSION)
+            except Exception as exc:  # pylint: disable=broad-except
+                self.ui_q.put(("call", lambda: self.upd_status.config(
+                    text=f"Could not check: {exc}", fg=RED)))
+                raise
+        self._bg(fail, done, quiet=True)
 
     # ================= layout =================
     def _style(self):
@@ -679,6 +698,9 @@ class App:
         tr = tk.Frame(t, bg=CARD)
         tr.pack(anchor="w")
         flat_button(tr, "Open log folder", self._open_logs).pack(side="left")
+        flat_button(tr, "Check for updates", self.check_updates_now).pack(side="left", padx=8)
+        self.upd_status = tk.Label(t, text=f"Version {VERSION}", bg=CARD, fg=MUTED, font=(FONT, 11))
+        self.upd_status.pack(anchor="w", pady=(8, 0))
         self.live_lbl = tk.Label(t, text="Sending: -", bg=CARD, fg=MUTED, font=(FONT, 11))
         self.live_lbl.pack(anchor="w", pady=(10, 0))
 
@@ -1041,7 +1063,9 @@ class App:
         if not result:
             return
         self._update = result
-        self.update_btn.config(text=f"Update to {result[0]}", bg=GREEN, fg="#0b1a10")
+        self.update_btn.config(text=f"Update to {result[0]}", bg=GREEN, fg="#0b1a10",
+                               state="normal")
+        self.update_btn.bind("<Leave>", lambda _e: self.update_btn.config(bg=GREEN))
         self.update_btn.pack(side="left", padx=6, after=self.connect_btn)
 
     def do_update(self):
