@@ -41,8 +41,8 @@ DEFAULTS = {
     "grab_left_key": "",
     "minigame_range": 250,
     "hide_when_playing": False,
-    # Car test markers that work while playing
-    "marker_keys": {"1": "On foot", "2": "In car", "3": "Driving", "4": "Out of car"},
+    # Car test markers that work while playing (empty = off)
+    "marker_keys": {},
     "beeps": True,
     "mouse": {
         "sensitivity": 1.0,
@@ -149,6 +149,7 @@ def load() -> dict:
                 user = json.load(f)
         except (OSError, ValueError):
             user = {}
+    user.pop("marker_keys", None)   # 1-4 test markers are gone
     if user.get("layout_version") != LAYOUT_VERSION:
         # new layout: keep only the connection
         user = {k: user[k] for k in ("host", "user") if k in user}
