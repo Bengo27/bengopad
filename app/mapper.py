@@ -89,10 +89,35 @@ class Mapper:
             if stick in self._grab_order:
                 self._grab_order.remove(stick)
 
+    # ---------- radio menu: hold the wheel button ----------
+    RADIO_STEP = 30.0   # degrees per wheel notch (about one station)
+
+    def _radio_key(self):
+        return self.cfg.get("radio_key", "MOUSE_MIDDLE") if self.cfg.get("radio_hold", True) else None
+
+    def _radio_start(self, name):
+        """Hold D-pad ◀ (opens the radio wheel) while the key is held."""
+        self._held[name] = "LEFT"
+        self._press("LEFT")
+        self._radio_angle = None
+        self._grab_start(name, "R")      # mouse moves the right stick = pick a station
+
+    def _radio_point(self, notches):
+        if self._radio_angle is None:
+            self._radio_angle = -90.0     # start at the top of the wheel
+        else:
+            self._radio_angle += notches * self.RADIO_STEP
+        rad = math.radians(self._radio_angle)
+        if "R" in self._grab:
+            self._grab["R"][:] = [math.cos(rad), math.sin(rad)]
+
     def input_down(self, name: str):
         with self._lock:
             if name in self._held or name in self._grab_btn:
                 return  # key auto-repeat
+            if name == self._radio_key():
+                self._radio_start(name)
+                return
             if self.vehicle and self.hotwire_phase and self.cfg.get("auto_vehicle_key") \
                     and name in ("MOUSE_LEFT", "MOUSE_RIGHT"):
                 self._grab_start(name, "L" if name == "MOUSE_LEFT" else "R")
@@ -105,6 +130,13 @@ class Mapper:
 
     def input_up(self, name: str):
         with self._lock:
+            if name == self._radio_key() and name in self._grab_btn:
+                target = self._held.pop(name, None)
+                if target:
+                    self._release(target)     # let go of D-pad ◀ (= choose the station)
+                # keep pointing at it for a moment, then center the stick
+                self._radio_end = (time.perf_counter() + 0.15, name)
+                return
             if name in self._grab_btn:
                 self._grab_end(name)
                 return
@@ -141,6 +173,10 @@ class Mapper:
 
     def wheel(self, name: str):
         with self._lock:
+            rk = self._radio_key()
+            if rk and rk in self._held:      # radio wheel open: scroll = next station
+                self._radio_point(1 if name == "WHEEL_DOWN" else -1)
+                return
             target = self.layout().get(name, "")
             if target in BUTTONS and target not in self._refs:
                 hold = WHEEL_TAP_SEC
@@ -233,6 +269,10 @@ class Mapper:
         """Mouse speed -> right stick position."""
         m = self.cfg["mouse"]
         with self._lock:
+            end = getattr(self, "_radio_end", None)
+            if end and time.perf_counter() >= end[0]:
+                self._radio_end = None
+                self._grab_end(end[1])
             if "R" in self._grab:
                 return tuple(self._grab["R"])
         with self._lock:

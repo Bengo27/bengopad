@@ -36,8 +36,10 @@ DEFAULTS = {
     "drive_mode": "auto",
     "drive_key": "",
     "lmb_punch": True,      # on foot: LMB punches, RMB + LMB shoots
-    "car_wheel_radio": True,  # in a car: scroll = hold D-pad ◀ (vehicle menu / radio)
-    "vehicle_wheel_hold_ms": 700,
+    # Radio: hold the wheel button = hold D-pad ◀ (radio wheel); while holding,
+    # scroll (or move the mouse) to pick a station, let go to choose.
+    "radio_hold": True,
+    "radio_key": "MOUSE_MIDDLE",
     # Hold = the mouse moves that stick and it stays there (hotwire, slim jim)
     "grab_right_key": "CAPSLOCK",
     "grab_left_key": "",
@@ -104,9 +106,7 @@ def build_layout(cfg: dict):
         vehicle = {b.get("LS_UP") or "W": "R2", b.get("LS_DOWN") or "S": "L2"}
         if r2_key:
             vehicle[r2_key] = "R1"       # shoot from the car
-        if cfg.get("car_wheel_radio", True):
-            vehicle["WHEEL_UP"] = "LEFT"     # held for a moment = vehicle menu (radio)
-            vehicle["WHEEL_DOWN"] = "LEFT"
+
     cfg["on_foot"] = foot
     cfg["vehicle"] = vehicle
     # names the input hooks / mapper still use
