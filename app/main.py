@@ -15,7 +15,7 @@ import config  # noqa: E402
 from mapper import Mapper  # noqa: E402
 
 APP = "Bengo Pad"
-VERSION = "0.9.2"
+VERSION = "1.0.0"
 
 try:
     ctypes.windll.shcore.SetProcessDpiAwareness(2)
@@ -35,19 +35,22 @@ import updater  # noqa: E402
 from hooks import InputHooks  # noqa: E402
 
 # ---------- look ----------
-BG = "#f4f1ea"
-SIDE = "#ece8de"
-CARD = "#fffdf8"
-LINE = "#e2dccf"
-INK = "#1f1d1a"
-MUTED = "#6b665c"
-ACCENT = "#4b3fd8"
-ACCENT_HI = "#3b30c0"
-GREEN = "#1f9d55"
-AMBER = "#d99a00"
-RED = "#c0392b"
-PILL = "#ffffff"
-PAD = "#e9e4d8"
+BG = "#0e1016"        # window
+SIDE = "#14171f"      # header bar
+CARD = "#181b24"      # panels
+CARD2 = "#1f2330"     # inputs / raised
+LINE = "#2a2f3d"
+INK = "#eef0f5"
+MUTED = "#8b91a3"
+ACCENT = "#ff6a2b"    # Bengo orange
+ACCENT_HI = "#ff8350"
+GREEN = "#2fd67b"
+AMBER = "#ffb020"
+RED = "#ff4d5e"
+PILL = "#232837"
+PAD = "#262b3a"
+BODY = "#151821"
+GLOW = "#ff6a2b"
 FONT = "Segoe UI"
 
 
@@ -66,16 +69,16 @@ def card(parent, **kw):
 
 
 def flat_button(parent, text, command, primary=False, **kw):
-    bg = ACCENT if primary else CARD
-    fg = "white" if primary else INK
-    b = tk.Button(parent, text=text, command=command, bg=bg, fg=fg,
-                  bd=0 if primary else 1, relief="flat" if primary else "solid",
+    bg = ACCENT if primary else CARD2
+    fg = "#16100c" if primary else INK
+    b = tk.Button(parent, text=text, command=command, bg=bg, fg=fg, bd=0, relief="flat",
                   activebackground=ACCENT_HI if primary else PAD,
-                  activeforeground=fg, font=(FONT, 11, "bold" if primary else "normal"),
-                  padx=16, pady=6, cursor="hand2", highlightthickness=0, **kw)
-    if not primary:
-        b.bind("<Enter>", lambda _e: b.config(bg=PAD))
-        b.bind("<Leave>", lambda _e: b.config(bg=CARD))
+                  activeforeground=fg, font=(FONT, 11, "bold"),
+                  padx=18, pady=7, cursor="hand2", highlightthickness=1,
+                  highlightbackground=ACCENT if primary else LINE, **kw)
+    hover = ACCENT_HI if primary else PAD
+    b.bind("<Enter>", lambda _e: b.config(bg=hover) if str(b["state"]) != "disabled" else None)
+    b.bind("<Leave>", lambda _e: b.config(bg=bg))
     return b
 
 
@@ -111,10 +114,14 @@ class App:
 
         self.root = tk.Tk()
         self.root.title(f"{APP} {VERSION}")
-        self.root.geometry("1220x860")
+        self.root.geometry("1220x900")
         self.root.minsize(1100, 780)
         self.root.configure(bg=BG)
         self.root.protocol("WM_DELETE_WINDOW", self.quit)
+        for w in ("Checkbutton", "Radiobutton"):
+            self.root.option_add(f"*{w}.foreground", INK)
+            self.root.option_add(f"*{w}.activeForeground", INK)
+            self.root.option_add(f"*{w}.selectColor", CARD2)
         self.root.option_add("*Checkbutton.highlightThickness", 0)
         self.root.option_add("*Radiobutton.highlightThickness", 0)
         self.root.option_add("*Checkbutton.activeBackground", CARD)
@@ -144,56 +151,81 @@ class App:
             st.theme_use("clam")
         except tk.TclError:
             pass
-        st.configure("TCombobox", fieldbackground=CARD, background=CARD, padding=6,
-                     arrowsize=16, bordercolor=LINE)
-        st.configure("Treeview", background=CARD, fieldbackground=CARD, rowheight=30,
-                     font=(FONT, 11), bordercolor=LINE)
-        st.configure("Treeview.Heading", font=(FONT, 11, "bold"), background=SIDE)
-        st.configure("Horizontal.TScale", background=CARD)
+        st.configure("TCombobox", fieldbackground=CARD2, background=CARD2, foreground=INK,
+                     padding=6, arrowsize=16, bordercolor=LINE, arrowcolor=INK,
+                     lightcolor=CARD2, darkcolor=CARD2, selectbackground=CARD2,
+                     selectforeground=INK, insertcolor=INK)
+        st.map("TCombobox", fieldbackground=[("readonly", CARD2)],
+               foreground=[("readonly", INK)])
+        self.root.option_add("*TCombobox*Listbox.background", CARD2)
+        self.root.option_add("*TCombobox*Listbox.foreground", INK)
+        self.root.option_add("*TCombobox*Listbox.selectBackground", ACCENT)
+        st.configure("Treeview", background=CARD, fieldbackground=CARD, foreground=INK,
+                     rowheight=32, font=(FONT, 11), bordercolor=LINE, borderwidth=0)
+        st.map("Treeview", background=[("selected", PAD)], foreground=[("selected", ACCENT)])
+        st.configure("Treeview.Heading", font=(FONT, 11, "bold"), background=CARD2,
+                     foreground=MUTED, relief="flat", bordercolor=LINE)
+        st.map("Treeview.Heading", background=[("active", PAD)])
+        st.configure("Horizontal.TScale", background=CARD, troughcolor=PAD,
+                     bordercolor=CARD, lightcolor=ACCENT, darkcolor=ACCENT)
 
     def _build(self):
-        side = tk.Frame(self.root, bg=SIDE, width=250)
-        side.pack(side="left", fill="y")
-        side.pack_propagate(False)
-        head = tk.Frame(side, bg=SIDE)
-        head.pack(fill="x", padx=18, pady=(22, 26))
-        tk.Label(head, text="🎮", bg=ACCENT, fg="white", font=(FONT, 18),
-                 width=2).pack(side="left")
-        tk.Label(head, text=" Bengo Pad", bg=SIDE, fg=INK,
-                 font=(FONT, 17, "bold")).pack(side="left")
+        bar = tk.Frame(self.root, bg=SIDE)
+        bar.pack(fill="x")
+        logo = tk.Frame(bar, bg=SIDE)
+        logo.pack(side="left", padx=(22, 30), pady=12)
+        mark = tk.Canvas(logo, width=34, height=34, bg=SIDE, highlightthickness=0)
+        mark.pack(side="left")
+        mark.create_polygon(17, 2, 32, 10, 32, 24, 17, 32, 2, 24, 2, 10, fill=ACCENT, outline="")
+        mark.create_text(17, 17, text="B", fill="#16100c", font=(FONT, 15, "bold"))
+        tk.Label(logo, text=" BENGO", bg=SIDE, fg=INK, font=(FONT, 16, "bold")).pack(side="left")
+        tk.Label(logo, text="PAD", bg=SIDE, fg=ACCENT, font=(FONT, 16, "bold")).pack(side="left")
+
+        tabs = tk.Frame(bar, bg=SIDE)
+        tabs.pack(side="left", fill="y")
+        tk.Label(bar, text=f"v{VERSION}", bg=SIDE, fg=MUTED,
+                 font=(FONT, 10)).pack(side="right", padx=22)
+        tk.Frame(self.root, bg=LINE, height=1).pack(fill="x")
 
         self.pages = {}
         self.nav = {}
         main = tk.Frame(self.root, bg=BG)
-        main.pack(side="left", fill="both", expand=True, padx=22, pady=18)
+        main.pack(fill="both", expand=True, padx=22, pady=16)
         self._build_top(main)
         self.page_host = tk.Frame(main, bg=BG)
-        self.page_host.pack(fill="both", expand=True, pady=(14, 0))
+        self.page_host.pack(fill="both", expand=True, pady=(12, 0))
 
-        for name, icon, builder in [("Controller", "🎮", self._page_controller),
-                                    ("Keys", "⌨", self._page_keys),
-                                    ("Combos", "⧉", self._page_combos),
-                                    ("Mouse", "🖱", self._page_mouse),
-                                    ("Games", "▶", self._page_games),
-                                    ("Extras", "☰", self._page_extras)]:
-            b = tk.Label(side, text=f"  {icon}   {name}", anchor="w", bg=SIDE, fg=INK,
-                         font=(FONT, 13), padx=14, pady=10, cursor="hand2")
-            b.pack(fill="x", padx=12, pady=2)
-            b.bind("<Button-1>", lambda _e, n=name: self.show_page(n))
-            self.nav[name] = b
+        for name, builder in [("Controller", self._page_controller),
+                              ("Keys", self._page_keys),
+                              ("Combos", self._page_combos),
+                              ("Mouse", self._page_mouse),
+                              ("Games", self._page_games),
+                              ("Settings", self._page_extras)]:
+            t = tk.Frame(tabs, bg=SIDE, cursor="hand2")
+            t.pack(side="left", fill="y", padx=2)
+            lbl = tk.Label(t, text=name, bg=SIDE, fg=MUTED, font=(FONT, 12, "bold"),
+                           padx=16, pady=14, cursor="hand2")
+            lbl.pack()
+            line = tk.Frame(t, bg=SIDE, height=3)
+            line.pack(fill="x", side="bottom")
+            for w in (t, lbl):
+                w.bind("<Button-1>", lambda _e, n=name: self.show_page(n))
+            self.nav[name] = (lbl, line)
             frame = tk.Frame(self.page_host, bg=BG)
             builder(frame)
             self.pages[name] = frame
-        tk.Label(side, text=f"v{VERSION}", bg=SIDE, fg=MUTED,
-                 font=(FONT, 10)).pack(side="bottom", anchor="w", padx=26, pady=16)
         self.show_page("Controller")
 
     def show_page(self, name):
         for n, f in self.pages.items():
             f.pack_forget()
-            self.nav[n].config(bg=SIDE, font=(FONT, 13))
+            lbl, line = self.nav[n]
+            lbl.config(fg=MUTED)
+            line.config(bg=SIDE)
         self.pages[name].pack(fill="both", expand=True)
-        self.nav[name].config(bg=CARD, font=(FONT, 13, "bold"))
+        lbl, line = self.nav[name]
+        lbl.config(fg=INK)
+        line.config(bg=ACCENT)
         if name == "Keys":
             self._fill_keys()
         elif name == "Combos":
@@ -218,10 +250,9 @@ class App:
                                    font=(FONT, 11))
         self.top_status.pack(side="right")
 
-        info = card(parent)
-        info.pack(fill="x", pady=(12, 0))
-        irow = tk.Frame(info, bg=CARD)
-        irow.pack(fill="x", padx=16, pady=12)
+        tk.Frame(top, bg=LINE, height=1).pack(fill="x", padx=16)
+        irow = tk.Frame(top, bg=CARD)
+        irow.pack(fill="x", padx=16, pady=10)
         self.dot = tk.Canvas(irow, width=16, height=16, bg=CARD, highlightthickness=0)
         self.dot.pack(side="left", anchor="n", pady=4)
         self.dot_id = self.dot.create_oval(2, 2, 14, 14, fill=MUTED, outline="")
@@ -243,7 +274,7 @@ class App:
         box = card(f)
         box.pack(fill="both", expand=True)
         self.cv = tk.Canvas(box, width=880, height=620, bg=CARD, highlightthickness=0)
-        self.cv.pack(expand=True, pady=6)
+        self.cv.pack(expand=True, pady=2)
         self._draw_pad()
         self._draw_labels()
 
@@ -256,8 +287,8 @@ class App:
         body = [190, 132, 330, 120, 550, 120, 690, 132, 760, 190, 800, 300, 825, 410,
                 815, 490, 750, 515, 690, 480, 630, 440, 250, 440, 190, 480, 130, 515,
                 65, 490, 55, 410, 80, 300, 120, 190]
-        c.create_polygon(body, smooth=True, fill="white", outline=INK, width=2)
-        c.create_rectangle(375, 135, 505, 280, fill="#f7f4ee", outline=LINE, width=2)
+        c.create_polygon(body, smooth=True, fill=BODY, outline=GLOW, width=2)
+        c.create_rectangle(375, 135, 505, 280, fill=CARD2, outline=LINE, width=2)
         for x in (300, 580):  # create / options slots
             c.create_rectangle(x - 6, 160, x + 6, 195, fill=PAD, outline="")
         # d-pad
@@ -273,10 +304,10 @@ class App:
                           fill=PAD, outline="")
             c.create_text(fx + dx, fy + dy, text=ch, fill=MUTED, font=(FONT, 20))
         # sticks
-        c.create_oval(250, 310, 640, 470, fill="#f4f0e8", outline="")
+        c.create_oval(250, 310, 640, 470, fill="#1a1e29", outline="")
         for sx in (355, 545):
             c.create_oval(sx - 50, 336, sx + 50, 436, fill=PAD, outline="")
-            c.create_oval(sx - 34, 352, sx + 34, 420, fill="white", outline=LINE, width=2)
+            c.create_oval(sx - 34, 352, sx + 34, 420, fill=CARD2, outline=LINE, width=2)
         c.create_oval(428, 410, 452, 434, fill=PAD, outline="")
         c.create_text(440, 422, text="PS", fill=MUTED, font=(FONT, 7, "bold"))
 
@@ -291,7 +322,7 @@ class App:
             [pts[0] + r, pts[1], pts[2] - r, pts[1], pts[2], pts[1], pts[2], pts[1] + r,
              pts[2], pts[5] - r, pts[2], pts[5], pts[2] - r, pts[5], pts[0] + r, pts[5],
              pts[0], pts[5], pts[0], pts[5] - r, pts[0], pts[1] + r, pts[0], pts[1]],
-            smooth=True, fill="#fff3c4" if hot else PILL, outline=AMBER if hot else LINE,
+            smooth=True, fill="#3a2a12" if hot else PILL, outline=AMBER if hot else LINE,
             width=2 if hot else 1, tags=(tag, "pill"))
         c.tag_raise(t)
         return bg
@@ -588,16 +619,14 @@ class App:
         test.pack(fill="x", pady=12)
         t = tk.Frame(test, bg=CARD)
         t.pack(fill="x", padx=18, pady=14)
-        tk.Label(t, text="Car test (log for debugging)", bg=CARD, fg=INK,
+        tk.Label(t, text="Logs", bg=CARD, fg=INK,
                  font=(FONT, 14, "bold")).pack(anchor="w")
         tk.Label(t, text="Everything the PS5 sends is saved in packets.txt (log folder), "
                  "with a line each time a car is detected.", bg=CARD, fg=MUTED,
                  font=(FONT, 11)).pack(anchor="w", pady=(2, 8))
         tr = tk.Frame(t, bg=CARD)
         tr.pack(anchor="w")
-        for label in ("On foot", "In car", "Driving", "Out of car"):
-            flat_button(tr, label, lambda x=label: self._mark(x)).pack(side="left", padx=(0, 6))
-        flat_button(tr, "Open log folder", self._open_logs).pack(side="left", padx=16)
+        flat_button(tr, "Open log folder", self._open_logs).pack(side="left")
         self.live_lbl = tk.Label(t, text="Sending: -", bg=CARD, fg=MUTED, font=(FONT, 11))
         self.live_lbl.pack(anchor="w", pady=(10, 0))
 
@@ -710,7 +739,7 @@ class App:
                                   "(one time only).")
         if self.hooks.capturing:
             mode = "  ·  DRIVING" if self.mapper.vehicle else ""
-            self.play_chip.config(text=f"● PLAYING{mode}", bg=GREEN, fg="white")
+            self.play_chip.config(text=f"● PLAYING{mode}", bg=GREEN, fg="#0b1a10")
         else:
             self.play_chip.config(text=f"{config.key_label(self.cfg['toggle_key'])} = play",
                                   bg=PAD, fg=INK)
@@ -815,10 +844,11 @@ class App:
             for item in self.cv.find_withtag(f"lbl_{btn}"):
                 kind = self.cv.type(item)
                 if kind == "polygon":
-                    self.cv.itemconfig(item, fill=GREEN if on else PILL)
+                    self.cv.itemconfig(item, fill=ACCENT if on else PILL,
+                                       outline=ACCENT if on else LINE)
                 elif kind == "text":
-                    self.cv.itemconfig(item, fill="white" if on and btn in SPOTS else
-                                       (GREEN if on else INK))
+                    self.cv.itemconfig(item, fill="#16100c" if on and btn in SPOTS else
+                                       (ACCENT if on else INK))
 
     def _show_live(self):
         if self.root.state() == "withdrawn":
@@ -951,7 +981,7 @@ class App:
         if not result:
             return
         self._update = result
-        self.update_btn.config(text=f"Update to {result[0]}", bg=GREEN, fg="white")
+        self.update_btn.config(text=f"Update to {result[0]}", bg=GREEN, fg="#0b1a10")
         self.update_btn.pack(side="left", padx=6, after=self.connect_btn)
 
     def do_update(self):
