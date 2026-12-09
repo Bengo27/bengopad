@@ -143,8 +143,11 @@ class Mapper:
         with self._lock:
             target = self.layout().get(name, "")
             if target in BUTTONS and target not in self._refs:
+                hold = WHEEL_TAP_SEC
+                if self.vehicle and self.cfg.get("vehicle_wheel_hold_ms"):
+                    hold = float(self.cfg["vehicle_wheel_hold_ms"]) / 1000.0
                 self._press(target)
-                self._taps.append((time.perf_counter() + WHEEL_TAP_SEC, target))
+                self._taps.append((time.perf_counter() + hold, target))
 
     def add_mouse(self, dx: float, dy: float):
         with self._lock:

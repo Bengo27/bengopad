@@ -15,7 +15,7 @@ import config  # noqa: E402
 from mapper import Mapper  # noqa: E402
 
 APP = "Bengo Pad"
-VERSION = "0.9.1"
+VERSION = "0.9.2"
 
 try:
     ctypes.windll.shcore.SetProcessDpiAwareness(2)
@@ -527,12 +527,20 @@ class App:
         tk.Checkbutton(fr, text="LMB punches (□). Hold RMB to aim, then LMB shoots.",
                        variable=self.punch_var, bg=CARD, font=(FONT, 11),
                        command=self._punch_changed).pack(anchor="w", pady=2)
+        self.radio_var = tk.BooleanVar(value=self.cfg.get("car_wheel_radio", True))
+        tk.Checkbutton(d, text="In a car, scroll the mouse wheel = open the vehicle menu / radio "
+                       "(holds D-pad ◀)", variable=self.radio_var, bg=CARD, font=(FONT, 11),
+                       command=self._radio_changed).pack(anchor="w", pady=(8, 2))
 
     def apply_gta6(self):
         config.apply_profile(self.cfg)
         self._preset("pc")
         self._mapping_changed()
         self.info_sub.config(text="GTA VI profile applied.")
+
+    def _radio_changed(self):
+        self.cfg["car_wheel_radio"] = self.radio_var.get()
+        self._mapping_changed()
 
     def _punch_changed(self):
         self.cfg["lmb_punch"] = self.punch_var.get()
