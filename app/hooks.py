@@ -151,6 +151,10 @@ class InputHooks:
             if down and not repeat:
                 self.on_marker(marks[name])
             return 1
+        if vk == VK.get(self.cfg.get("air_key") or "-") and getattr(self, "on_air", None):
+            if down and not repeat:
+                self.on_air()
+            return 1
         if vk == VK.get(self.cfg.get("vehicle_key") or "-"):
             if down and not repeat:
                 self.on_vehicle()

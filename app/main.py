@@ -15,7 +15,7 @@ import config  # noqa: E402
 from mapper import Mapper  # noqa: E402
 
 APP = "Bengo Pad"
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 
 try:
     ctypes.windll.shcore.SetProcessDpiAwareness(2)
@@ -109,6 +109,7 @@ class App:
         self.link.on_vehicle = self._auto_vehicle
         self.hooks = InputHooks(self.mapper, self.toggle_capture, self.toggle_vehicle,
                                 self.cfg, self.toggle_minigame)
+        self.hooks.on_air = self.toggle_air
         self.hooks.on_marker = lambda t: self.ui_q.put(("call", lambda: self._mark(t, True)))
         self.consoles = {}          # ip -> discovery info
         self.linked = None
@@ -575,6 +576,25 @@ class App:
                                          lambda: self.rebind("__drive__"))
         self.drive_key_btn.pack(side="left", padx=8)
 
+        air = card(f)
+        air.pack(fill="x", pady=(0, 12))
+        ar = tk.Frame(air, bg=CARD)
+        ar.pack(fill="x", padx=18, pady=16)
+        tk.Label(ar, text="Flying", bg=CARD, fg=INK, font=(FONT, 14, "bold")).pack(anchor="w")
+        tk.Label(ar, text="In a plane or helicopter press the flying key: W / S = throttle up / down, "
+                 "A / D = yaw, mouse = pitch & roll, Shift = landing gear, LMB = shoot.\n"
+                 "Press it again (or get out) to go back.", bg=CARD, fg=MUTED, font=(FONT, 11),
+                 justify="left").pack(anchor="w", pady=(2, 6))
+        akr = tk.Frame(ar, bg=CARD)
+        akr.pack(anchor="w")
+        tk.Label(akr, text="Flying key:", bg=CARD, fg=MUTED, font=(FONT, 11)).pack(side="left")
+        self.air_key_btn = flat_button(akr, config.key_label(self.cfg.get("air_key", "")),
+                                       lambda: self.rebind("__air__"))
+        self.air_key_btn.pack(side="left", padx=8)
+        self.air_inv_var = tk.BooleanVar(value=self.cfg.get("air_invert", False))
+        tk.Checkbutton(akr, text="Mouse up = nose up", variable=self.air_inv_var, bg=CARD,
+                       font=(FONT, 11), command=self._air_inv_changed).pack(side="left", padx=16)
+
         fist = card(f)
         fist.pack(fill="x")
         fr = tk.Frame(fist, bg=CARD)
@@ -595,6 +615,10 @@ class App:
         self._mapping_changed()
         self.info_sub.config(text="GTA VI profile applied.")
 
+    def _air_inv_changed(self):
+        self.cfg["air_invert"] = self.air_inv_var.get()
+        config.save(self.cfg)
+
     def _radio_changed(self):
         self.cfg["radio_hold"] = self.radio_var.get()
         self._mapping_changed()
@@ -607,6 +631,8 @@ class App:
         """Called from the network thread when the PS5's trigger effects change."""
         if self.cfg.get("drive_mode", "auto") != "auto":
             return
+        if self.mapper.air:
+            return   # aircraft may not use trigger effects: flying stays until G / exit
         if on != self.mapper.vehicle:
             self.mapper.set_vehicle(on)
             self.ui_q.put(("capture", None))
@@ -689,7 +715,7 @@ class App:
                 else:
                     self._free_key(name)
                     self.cfg["toggle_key"] = name
-            elif what in ("__grabR__", "__grabL__", "__drive__"):
+            elif what in ("__grabR__", "__grabL__", "__drive__", "__air__"):
                 if name.startswith(("MOUSE", "WHEEL")):
                     self.info_sub.config(text="Use a keyboard key for this.")
                 elif name == self.cfg["toggle_key"]:
@@ -697,7 +723,7 @@ class App:
                 else:
                     self._free_key(name)
                     field = {"__grabR__": "grab_right_key", "__grabL__": "grab_left_key",
-                             "__drive__": "drive_key"}[what]
+                             "__drive__": "drive_key", "__air__": "air_key"}[what]
                     self.cfg[field] = name
             else:
                 if name == self.cfg["toggle_key"]:
@@ -721,7 +747,7 @@ class App:
         self.cfg["combos"] = [c for c in self.cfg["combos"] if c["key"] != name]
         if len(self.cfg["combos"]) != before:
             moved.append("a combo")
-        for field in ("grab_right_key", "grab_left_key", "drive_key"):
+        for field in ("grab_right_key", "grab_left_key", "drive_key", "air_key"):
             if self.cfg.get(field) == name:
                 self.cfg[field] = ""
                 moved.append(field.replace("_", " "))
@@ -746,6 +772,8 @@ class App:
             b.config(text=self._extra_key_text(what))
         self.drive_key_btn.config(text="press a key…" if self._listening == "__drive__"
                                   else config.key_label(self.cfg.get("drive_key", "")))
+        self.air_key_btn.config(text="press a key…" if self._listening == "__air__"
+                                else config.key_label(self.cfg.get("air_key", "")))
 
     # ================= status =================
     def _paint_info(self):
@@ -764,7 +792,7 @@ class App:
             self.info_main.config(text="Not paired yet. Pick your PS5 and click Pair… "
                                   "(one time only).")
         if self.hooks.capturing:
-            mode = "  ·  DRIVING" if self.mapper.vehicle else ""
+            mode = "  ·  FLYING" if self.mapper.air else ("  ·  DRIVING" if self.mapper.vehicle else "")
             self.play_chip.config(text=f"● PLAYING{mode}", bg=GREEN, fg="#0b1a10")
         else:
             self.play_chip.config(text=f"{config.key_label(self.cfg['toggle_key'])} = play",
@@ -908,6 +936,12 @@ class App:
         self.hooks.set_capture(on)
         if self.cfg.get("beeps", True):
             beep(on)
+        self.ui_q.put(("capture", None))
+
+    def toggle_air(self):
+        self.mapper.set_air(not self.mapper.air)
+        if self.cfg.get("beeps", True):
+            beep(self.mapper.air)
         self.ui_q.put(("capture", None))
 
     def toggle_minigame(self, on: bool):

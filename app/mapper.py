@@ -35,7 +35,25 @@ class Mapper:
         lay = dict(self.cfg["on_foot"])
         if self.vehicle:
             lay.update(self.cfg.get("vehicle", {}))
+            if self.air:
+                lay.update(self.cfg.get("aircraft", {}))
         return lay
+
+    # ---------- flying ----------
+    air = False
+    _air = [0.0, 0.0]
+
+    def set_air(self, on: bool):
+        """Aircraft mode: W/S throttle, A/D yaw, mouse = pitch / roll (left stick)."""
+        if on and not self.vehicle:
+            self.set_vehicle(True)
+        with self._lock:
+            if on == self.air:
+                return
+            self.air = on
+            self._air = [0.0, 0.0]
+            self._mdx = self._mdy = self._rx = self._ry = 0.0
+            self._relayout()
 
     def _resolve(self, target: str) -> str:
         """ATTACK = R2 (shoot) while aiming, otherwise Square (punch / melee)."""
@@ -127,6 +145,8 @@ class Mapper:
             target = self._resolve(self.layout().get(name, "") or "")
             self._held[name] = target
             self._press(target)
+            if self.air and "TRIANGLE" in target.split("+"):
+                self._leaving_air = name      # △ in an aircraft = get out
 
     def input_up(self, name: str):
         with self._lock:
@@ -143,6 +163,10 @@ class Mapper:
             target = self._held.pop(name, None)
             if target:
                 self._release(target)
+            leaving = getattr(self, "_leaving_air", None) == name
+        if leaving:
+            self._leaving_air = None
+            self.set_vehicle(False)
 
     def set_minigame(self, on: bool):
         """Caps Lock held (on foot): grab the right stick."""
@@ -187,6 +211,13 @@ class Mapper:
 
     def add_mouse(self, dx: float, dy: float):
         with self._lock:
+            if self.air and self.cfg.get("air_mouse", True) and not self._grab_order:
+                # mouse = flight stick: it stays where you put it and slowly re-centers
+                rng = max(float(self.cfg.get("air_range", 300)), 20.0)
+                inv = -1.0 if self.cfg.get("air_invert", False) else 1.0
+                self._air[0] = max(-1.0, min(1.0, self._air[0] + dx / rng))
+                self._air[1] = max(-1.0, min(1.0, self._air[1] + inv * dy / rng))
+                return
             if self._grab_order:
                 rng = max(float(self.cfg.get("minigame_range", 250)), 20.0)
                 pos = self._grab[self._grab_order[-1]]
@@ -205,10 +236,17 @@ class Mapper:
             if on == self.vehicle:
                 return
             self.vehicle = on
+            if not on:
+                self.air = False
             self.hotwire_phase = False
             for name in list(self._grab_btn):
                 if name != "__CAPS__":
                     self._grab_end(name)
+            self._relayout()
+
+    def _relayout(self):
+        """Re-map keys that are held right now to the current layout (lock held)."""
+        if True:
             lay = self.layout()
             for name, old in list(self._held.items()):
                 new = self._resolve(lay.get(name, "") or "")
@@ -249,6 +287,8 @@ class Mapper:
         with self._lock:
             if "L" in self._grab:
                 return tuple(self._grab["L"])
+            if self.air and self.cfg.get("air_mouse", True):
+                return tuple(self._air)
             x = y = 0
             for target in self._held.values():
                 for part in target.split("+"):
@@ -268,6 +308,12 @@ class Mapper:
     def right_stick(self, dt: float) -> tuple:
         """Mouse speed -> right stick position."""
         m = self.cfg["mouse"]
+        if self.air and self.cfg.get("air_mouse", True) and not self._grab:
+            with self._lock:   # flight stick drifts back to the middle
+                k = max(0.0, 1.0 - dt * float(self.cfg.get("air_center_speed", 1.5)))
+                self._air[0] *= k
+                self._air[1] *= k
+            return 0.0, 0.0
         with self._lock:
             end = getattr(self, "_radio_end", None)
             if end and time.perf_counter() >= end[0]:

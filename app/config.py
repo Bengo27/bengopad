@@ -39,6 +39,12 @@ DEFAULTS = {
     # Radio: hold the wheel button = hold D-pad ◀ (radio wheel); while holding,
     # scroll (or move the mouse) to pick a station, let go to choose.
     "radio_hold": True,
+    # Flying: press air_key in an aircraft (W/S throttle, A/D yaw, mouse = fly,
+    # Shift = landing gear, LMB = shoot). Press again / get out to leave.
+    "air_key": "G",
+    "air_mouse": True,
+    "air_invert": False,     # True = mouse up pulls the nose up
+    "air_range": 300,
     "radio_key": "MOUSE_MIDDLE",
     # Hold = the mouse moves that stick and it stays there (hotwire, slim jim)
     "grab_right_key": "CAPSLOCK",
@@ -107,8 +113,12 @@ def build_layout(cfg: dict):
         if r2_key:
             vehicle[r2_key] = "R1"       # shoot from the car
 
+    b = cfg.get("buttons", {})
+    aircraft = {b.get("LS_UP") or "W": "R2", b.get("LS_DOWN") or "S": "L2",
+                b.get("LS_LEFT") or "A": "SQUARE", b.get("LS_RIGHT") or "D": "CIRCLE"}
     cfg["on_foot"] = foot
     cfg["vehicle"] = vehicle
+    cfg["aircraft"] = aircraft
     # names the input hooks / mapper still use
     cfg["vehicle_key"] = cfg.get("drive_key", "") if mode == "manual" else ""
     cfg["auto_vehicle_key"] = ""
@@ -165,7 +175,7 @@ def load() -> dict:
 
 def save(cfg: dict):
     data = {k: v for k, v in cfg.items()
-            if k not in ("on_foot", "vehicle", "vehicle_key", "auto_vehicle_key", "driving",
+            if k not in ("on_foot", "vehicle", "aircraft", "vehicle_key", "auto_vehicle_key", "driving",
                          "minigame_key", "minigame_left_key")}
     with open(config_path(), "w", encoding="utf-8") as f:
         json.dump(data, f, indent=2, ensure_ascii=False)
