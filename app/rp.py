@@ -128,6 +128,25 @@ class PacketLog:
                 self._f = None
 
 
+def trigger_says_vehicle(data: bytes):
+    """GTA VI: True = in a vehicle, False = on foot, None = can't tell.
+
+    Trigger-effect packet: [0]=?, [1]=left type, [2]=right type, [3]=?,
+    [5:15]=left params, [15:25]=right params. In a car the game sets
+    resistance (type 0x21) or keeps non-zero params while driving; on foot
+    everything after the type bytes is zero.
+    """
+    if len(data) < 25:
+        return None
+    left_t, right_t = data[1], data[2]
+    params = bytes(data[4:25])
+    if left_t == 0x21 and right_t == 0x21:
+        return True
+    if left_t == 0x05 and right_t == 0x05:
+        return any(params)
+    return None   # weapon / vibration effects: leave the mode as it is
+
+
 def _clamp(point):
     return tuple(max(-1.0, min(1.0, float(v))) for v in point)
 
@@ -154,6 +173,7 @@ class Link:
         self._ok_since = 0
         self.log_dir = None
         self.plog = None
+        self.on_vehicle = None   # called with True / False from trigger effects
 
     def connect(self, host: str, user: str):
         self._stop.clear()
@@ -204,11 +224,12 @@ class Link:
             # Lowest video settings: we never show this video, Veyra does.
             session = self.device.create_session(
                 user, loop=self.loop, resolution="360p", fps="low", quality="very_low")
-            if session is not None and self.log_dir:
-                if self.plog:
-                    self.plog.close()
-                self.plog = PacketLog(os.path.join(self.log_dir, "packets.txt"))
-                session.packet_sniffer = self.plog.packet
+            if session is not None:
+                if self.log_dir:
+                    if self.plog:
+                        self.plog.close()
+                    self.plog = PacketLog(os.path.join(self.log_dir, "packets.txt"))
+                session.packet_sniffer = self._on_packet
             if session is None:
                 return "Account not linked to this PS5"
             self.on_status("Connecting to Remote Play...")
@@ -234,6 +255,16 @@ class Link:
         except Exception as exc:  # pylint: disable=broad-except
             _LOGGER.exception("session")
             return str(exc)
+
+    def _on_packet(self, kind, dtype, channel, data):
+        if self.plog:
+            self.plog.packet(kind, dtype, channel, data)
+        if kind == "data" and dtype == 11 and self.on_vehicle:
+            state = trigger_says_vehicle(data)
+            if state is not None:
+                if self.plog:
+                    self.plog.note(f"detected: {'IN VEHICLE' if state else 'ON FOOT'}")
+                self.on_vehicle(state)
 
     async def _wait_end(self):
         while not self._stop.is_set() and not self.device.session.is_stopped:

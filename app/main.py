@@ -15,7 +15,7 @@ import config  # noqa: E402
 from mapper import Mapper  # noqa: E402
 
 APP = "Bengo Pad"
-VERSION = "0.8.7"
+VERSION = "0.9.0"
 
 try:
     ctypes.windll.shcore.SetProcessDpiAwareness(2)
@@ -99,6 +99,7 @@ class App:
         self.ui_q = queue.Queue()
         self.link = rp.Link(self.mapper, lambda s: self.ui_q.put(("status", s)))
         self.link.log_dir = config.config_dir()
+        self.link.on_vehicle = self._auto_vehicle
         self.hooks = InputHooks(self.mapper, self.toggle_capture, self.toggle_vehicle,
                                 self.cfg, self.toggle_minigame)
         self.hooks.on_marker = lambda t: self.ui_q.put(("call", lambda: self._mark(t, True)))
@@ -503,21 +504,29 @@ class App:
         d = tk.Frame(drv, bg=CARD)
         d.pack(fill="x", padx=18, pady=16)
         tk.Label(d, text="Driving", bg=CARD, fg=INK, font=(FONT, 14, "bold")).pack(anchor="w")
-        self.drive_var = tk.StringVar(value=self.cfg.get("driving", "off"))
-        tk.Radiobutton(d, text="LMB = gas, RMB = brake (works everywhere, nothing to switch)",
-                       variable=self.drive_var, value="off", bg=CARD, font=(FONT, 11),
-                       command=self._drive_changed).pack(anchor="w", pady=2)
-        tk.Radiobutton(d, text="W = gas, S = brake — switch with a key while in a car",
-                       variable=self.drive_var, value="manual", bg=CARD, font=(FONT, 11),
-                       command=self._drive_changed).pack(anchor="w", pady=2)
+        self.drive_var = tk.StringVar(value=self.cfg.get("drive_mode", "auto"))
+        for val, text in (("auto", "Automatic: W = gas, S = brake, LMB = shoot — switches by itself "
+                                   "when you get in / out (recommended)"),
+                          ("mouse", "No driving mode: LMB = gas, RMB = brake"),
+                          ("manual", "W = gas, S = brake — I switch with a key")):
+            tk.Radiobutton(d, text=text, variable=self.drive_var, value=val, bg=CARD,
+                           font=(FONT, 11), command=self._drive_changed).pack(anchor="w", pady=2)
         kr = tk.Frame(d, bg=CARD)
         kr.pack(anchor="w", padx=26, pady=4)
         tk.Label(kr, text="Switch key:", bg=CARD, fg=MUTED, font=(FONT, 11)).pack(side="left")
-        self.drive_key_btn = flat_button(kr, config.key_label(self.cfg.get("drive_key", "")) or "set",
+        self.drive_key_btn = flat_button(kr, config.key_label(self.cfg.get("drive_key", "")),
                                          lambda: self.rebind("__drive__"))
         self.drive_key_btn.pack(side="left", padx=8)
-        tk.Label(d, text="Automatic switching (like ConsoleProPS5) is being tested — see Extras › Car test.",
-                 bg=CARD, fg=AMBER, font=(FONT, 10, "bold")).pack(anchor="w", pady=(8, 0))
+
+        fist = card(f)
+        fist.pack(fill="x")
+        fr = tk.Frame(fist, bg=CARD)
+        fr.pack(fill="x", padx=18, pady=16)
+        tk.Label(fr, text="Fighting", bg=CARD, fg=INK, font=(FONT, 14, "bold")).pack(anchor="w")
+        self.punch_var = tk.BooleanVar(value=self.cfg.get("lmb_punch", True))
+        tk.Checkbutton(fr, text="LMB punches (□). Hold RMB to aim, then LMB shoots.",
+                       variable=self.punch_var, bg=CARD, font=(FONT, 11),
+                       command=self._punch_changed).pack(anchor="w", pady=2)
 
     def apply_gta6(self):
         config.apply_profile(self.cfg)
@@ -525,9 +534,21 @@ class App:
         self._mapping_changed()
         self.info_sub.config(text="GTA VI profile applied.")
 
+    def _punch_changed(self):
+        self.cfg["lmb_punch"] = self.punch_var.get()
+        self._mapping_changed()
+
+    def _auto_vehicle(self, on):
+        """Called from the network thread when the PS5's trigger effects change."""
+        if self.cfg.get("drive_mode", "auto") != "auto":
+            return
+        if on != self.mapper.vehicle:
+            self.mapper.set_vehicle(on)
+            self.ui_q.put(("capture", None))
+
     def _drive_changed(self):
-        self.cfg["driving"] = self.drive_var.get()
-        if self.cfg["driving"] == "manual" and not self.cfg.get("drive_key"):
+        self.cfg["drive_mode"] = self.drive_var.get()
+        if self.cfg["drive_mode"] == "manual" and not self.cfg.get("drive_key"):
             self.cfg["drive_key"] = "B"
             self.drive_key_btn.config(text="B")
         self.mapper.set_vehicle(False)
@@ -559,7 +580,7 @@ class App:
         test.pack(fill="x", pady=12)
         t = tk.Frame(test, bg=CARD)
         t.pack(fill="x", padx=18, pady=14)
-        tk.Label(t, text="Car test (for automatic driving)", bg=CARD, fg=INK,
+        tk.Label(t, text="Car test (log for debugging)", bg=CARD, fg=INK,
                  font=(FONT, 14, "bold")).pack(anchor="w")
         tk.Label(t, text="While playing press 1 = on foot, 2 = in car, 3 = driving, "
                  "4 = out of car. Then send packets.txt from the log folder.", bg=CARD, fg=MUTED,

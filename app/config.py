@@ -30,10 +30,12 @@ DEFAULTS = {
     "toggle_key": "F9",            # start / stop playing
     "buttons": copy.deepcopy(GTA6_BUTTONS),
     "combos": copy.deepcopy(GTA6_COMBOS),
-    # Driving: W = gas (R2), S = brake (L2) while in a car.
-    # "off" | "manual" (drive_key switches)
-    "driving": "off",
+    # Driving: "auto"   = detected from the PS5's trigger effects (W gas, S brake)
+    #          "mouse"  = no driving mode, LMB = gas, RMB = brake
+    #          "manual" = drive_key switches the driving mode
+    "drive_mode": "auto",
     "drive_key": "",
+    "lmb_punch": True,      # on foot: LMB punches, RMB + LMB shoots
     # Hold = the mouse moves that stick and it stays there (hotwire, slim jim)
     "grab_right_key": "CAPSLOCK",
     "grab_left_key": "",
@@ -90,13 +92,20 @@ def build_layout(cfg: dict):
         key, buttons = combo.get("key"), combo.get("buttons", "")
         if key and buttons:
             foot[key] = buttons
+    mode = cfg.get("drive_mode", "auto")
+    r2_key = cfg.get("buttons", {}).get("R2")
+    if cfg.get("lmb_punch", True) and mode != "mouse" and r2_key and foot.get(r2_key) == "R2":
+        foot[r2_key] = "ATTACK"          # punch (□), or shoot (R2) while aiming
     vehicle = {}
-    if cfg.get("driving") != "off":
-        vehicle = {"W": "R2", "S": "L2"}
+    if mode != "mouse":
+        b = cfg.get("buttons", {})
+        vehicle = {b.get("LS_UP") or "W": "R2", b.get("LS_DOWN") or "S": "L2"}
+        if r2_key:
+            vehicle[r2_key] = "R1"       # shoot from the car
     cfg["on_foot"] = foot
     cfg["vehicle"] = vehicle
     # names the input hooks / mapper still use
-    cfg["vehicle_key"] = cfg.get("drive_key", "") if cfg.get("driving") == "manual" else ""
+    cfg["vehicle_key"] = cfg.get("drive_key", "") if mode == "manual" else ""
     cfg["auto_vehicle_key"] = ""
     cfg["minigame_key"] = cfg.get("grab_right_key", "")
     cfg["minigame_left_key"] = cfg.get("grab_left_key", "")
@@ -150,7 +159,7 @@ def load() -> dict:
 
 def save(cfg: dict):
     data = {k: v for k, v in cfg.items()
-            if k not in ("on_foot", "vehicle", "vehicle_key", "auto_vehicle_key",
+            if k not in ("on_foot", "vehicle", "vehicle_key", "auto_vehicle_key", "driving",
                          "minigame_key", "minigame_left_key")}
     with open(config_path(), "w", encoding="utf-8") as f:
         json.dump(data, f, indent=2, ensure_ascii=False)
