@@ -1,82 +1,111 @@
-"""Settings file: %APPDATA%\\BengoPad\\config.json"""
+"""Settings file: %APPDATA%\\BengoPad\\config.json
+
+The mapping is stored the way the controller screen shows it:
+controller button -> keyboard/mouse key (one key per button), plus combos
+(one key -> several buttons).
+"""
 import copy
 import json
 import os
 
-LAYOUT_VERSION = 11
+LAYOUT_VERSION = 12
 
-# GTA 6 "Default" control scheme (RDR2-style) with RDR2 PC keys
+# GTA VI profile (same layout as ConsoleProPS5's screenshot)
+GTA6_BUTTONS = {
+    "L2": "MOUSE_RIGHT", "R2": "MOUSE_LEFT",
+    "L1": "Q", "R1": "TAB",
+    "UP": "UP", "DOWN": "DOWN", "LEFT": "LEFT", "RIGHT": "RIGHT",
+    "SHARE": "F1", "TOUCHPAD": "M", "OPTIONS": "ESC",
+    "TRIANGLE": "F", "SQUARE": "R", "CIRCLE": "C", "CROSS": "SPACE",
+    "LS_UP": "W", "LS_DOWN": "S", "LS_LEFT": "A", "LS_RIGHT": "D",
+    "L3": "LSHIFT", "R3": "V", "PS": "HOME",
+}
+GTA6_COMBOS = [{"key": "MOUSE_X1", "buttons": "L3+R3"}]
+
 DEFAULTS = {
     "layout_version": LAYOUT_VERSION,
     "host": "",
     "user": "",
-    "toggle_key": "F8",        # capture on/off (always works)
-    "auto_vehicle_key": "F",   # enter/exit vehicle key also switches the layout
-    "vehicle_key": "B",        # manual fix if the layout got out of sync
-    "walk_key": "",
-    # Hotwire / slim jim: after pressing F (until you press W/S to drive),
-    # hold LMB = mouse moves the LEFT stick, hold RMB = mouse moves the RIGHT
-    # stick. On foot, hold Caps Lock = mouse moves the right stick.
-    "minigame_key": "CAPSLOCK",
-    "minigame_range": 250,           # mouse distance for a full stick push
-    "style": "rdr2",                 # key layout style: "rdr2" or "gta5"
+    "profile": "GTA VI",
+    "toggle_key": "F9",            # start / stop playing
+    "buttons": copy.deepcopy(GTA6_BUTTONS),
+    "combos": copy.deepcopy(GTA6_COMBOS),
+    # Driving: W = gas (R2), S = brake (L2) while in a car.
+    # "off" | "manual" (drive_key switches)
+    "driving": "off",
+    "drive_key": "",
+    # Hold = the mouse moves that stick and it stays there (hotwire, slim jim)
+    "grab_right_key": "CAPSLOCK",
+    "grab_left_key": "",
+    "minigame_range": 250,
+    "hide_on_play": True,
+    "beeps": True,
     "mouse": {
-        "sensitivity": 1.0,    # overall speed
-        "curve": 0.85,         # <1 = faster small movements, >1 = more precise
-        "anti_deadzone": 0.18, # skips the game's own stick deadzone
-        "smoothing": 0.45,     # 0 = raw, 0.9 = very smooth
+        "sensitivity": 1.0,
+        "curve": 1.0,
+        "anti_deadzone": 0.08,
+        "smoothing": 0.2,
         "invert_y": False,
-    },
-    "on_foot": {
-        "W": "LS_UP", "S": "LS_DOWN", "A": "LS_LEFT", "D": "LS_RIGHT",
-        "MOUSE_LEFT": "ATTACK",    # punch (Square) / shoot (R2) while aiming
-        "MOUSE_RIGHT": "L2",       # aim / interact
-        "LSHIFT": "L3",            # run (press again = sprint)
-        "SPACE": "CROSS",          # jump / climb
-        "E": "TRIANGLE",           # interact (doors, shops, people...)
-        "F": "TRIANGLE",           # enter / exit vehicle (also switches layout)
-        "LCTRL": "CIRCLE",         # crouch
-        "Q": "R1",                 # cover
-        "TAB": "L1",               # holster (hold = loadout)
-        "C": "R3",                 # look behind (zoom while aiming)
-        "M": "TOUCHPAD",           # map
-        "ESC": "OPTIONS", "P": "OPTIONS",  # pause
-        "UP": "UP",                # phone
-        "LEFT": "LEFT",            # radio
-        "DOWN": "DOWN",            # objective / minimap
-        "RIGHT": "RIGHT",          # detonate explosives
-        "V": "SHARE",              # (create button)
-        "R": "SQUARE",             # reload / melee
-        "MOUSE_MIDDLE": "R1",      # hold = quick throw (grenade)
-        "WHEEL_UP": "UP",          # zoom in while aiming
-        "WHEEL_DOWN": "DOWN",      # zoom out while aiming
-        "G": "", "X": "", "Z": "", "CAPSLOCK": "", "LALT": "",
-    },
-    # Only the keys listed here change in vehicle mode; everything else stays
-    # exactly like on foot, so prompts (slim jim / smash window) and hotwiring
-    # work no matter which mode you are in.
-    "vehicle": {
-        "W": "R2",                 # gas
-        "S": "L2",                 # brake / reverse
-        "MOUSE_LEFT": "R1",        # shoot
-        "MOUSE_RIGHT": "",         # nothing (on foot it is L2 = brake in a car!)
-        "Q": "LEFT",               # indicate left (hold = vehicle menu)
-        "X": "RIGHT",              # indicate right (hold = partner menu)
-        "H": "CIRCLE",             # headlights
-        "WHEEL_UP": "", "WHEEL_DOWN": "",  # no phone/minimap while driving
     },
 }
 
-STYLE_NAMES = {"rdr2": "RDR2 style", "gta5": "GTA 5 style"}
+BUTTON_LABELS = {
+    "L2": "L2", "R2": "R2", "L1": "L1", "R1": "R1",
+    "UP": "D-pad ▲", "DOWN": "D-pad ▼", "LEFT": "D-pad ◀", "RIGHT": "D-pad ▶",
+    "SHARE": "Create", "TOUCHPAD": "Touchpad", "OPTIONS": "Options",
+    "TRIANGLE": "△", "SQUARE": "□", "CIRCLE": "○", "CROSS": "✕",
+    "LS_UP": "LS ▲", "LS_DOWN": "LS ▼", "LS_LEFT": "LS ◀", "LS_RIGHT": "LS ▶",
+    "L3": "L3", "R3": "R3", "PS": "PS",
+}
+
+KEY_LABELS = {
+    "MOUSE_LEFT": "LMB", "MOUSE_RIGHT": "RMB", "MOUSE_MIDDLE": "MMB",
+    "MOUSE_X1": "Mouse 4", "MOUSE_X2": "Mouse 5",
+    "WHEEL_UP": "Wheel ▲", "WHEEL_DOWN": "Wheel ▼",
+    "UP": "↑", "DOWN": "↓", "LEFT": "←", "RIGHT": "→",
+    "LSHIFT": "L-Shift", "RSHIFT": "R-Shift", "LCTRL": "L-Ctrl", "RCTRL": "R-Ctrl",
+    "LALT": "L-Alt", "RALT": "R-Alt", "SPACE": "Space", "ESC": "Esc",
+    "TAB": "Tab", "ENTER": "Enter", "CAPSLOCK": "Caps", "HOME": "Home",
+    "BACKSPACE": "Bksp", "DELETE": "Del", "INSERT": "Ins", "END": "End",
+    "PAGEUP": "PgUp", "PAGEDOWN": "PgDn", "BACKQUOTE": "`",
+}
 
 
-def style_layout(style: str) -> tuple:
-    """Return (on_foot, vehicle) for a style."""
-    foot = copy.deepcopy(DEFAULTS["on_foot"])
-    veh = copy.deepcopy(DEFAULTS["vehicle"])
-    if style == "gta5":
-        foot["Z"] = "DOWN"          # radar zoom -> minimap
-    return foot, veh
+def key_label(key: str) -> str:
+    if not key:
+        return "—"
+    return KEY_LABELS.get(key, key.title() if len(key) > 3 else key)
+
+
+def build_layout(cfg: dict):
+    """Turn the button->key mapping into what the mapper uses (key->target)."""
+    foot = {}
+    for button, key in cfg.get("buttons", {}).items():
+        if not key:
+            continue
+        foot[key] = f"{foot[key]}+{button}" if key in foot else button
+    for combo in cfg.get("combos", []):
+        key, buttons = combo.get("key"), combo.get("buttons", "")
+        if key and buttons:
+            foot[key] = buttons
+    vehicle = {}
+    if cfg.get("driving") != "off":
+        vehicle = {"W": "R2", "S": "L2"}
+    cfg["on_foot"] = foot
+    cfg["vehicle"] = vehicle
+    # names the input hooks / mapper still use
+    cfg["vehicle_key"] = cfg.get("drive_key", "") if cfg.get("driving") == "manual" else ""
+    cfg["auto_vehicle_key"] = ""
+    cfg["minigame_key"] = cfg.get("grab_right_key", "")
+    cfg["minigame_left_key"] = cfg.get("grab_left_key", "")
+    return cfg
+
+
+def apply_profile(cfg: dict, name: str = "GTA VI"):
+    cfg["profile"] = name
+    cfg["buttons"] = copy.deepcopy(GTA6_BUTTONS)
+    cfg["combos"] = copy.deepcopy(GTA6_COMBOS)
+    build_layout(cfg)
 
 
 def config_dir() -> str:
@@ -93,8 +122,7 @@ def config_path() -> str:
 def _merge(base: dict, extra: dict) -> dict:
     out = copy.deepcopy(base)
     for key, val in extra.items():
-        if isinstance(val, dict) and isinstance(out.get(key), dict) \
-                and key not in ("on_foot", "vehicle"):
+        if isinstance(val, dict) and isinstance(out.get(key), dict) and key != "buttons":
             out[key] = _merge(out[key], val)
         else:
             out[key] = val
@@ -103,25 +131,24 @@ def _merge(base: dict, extra: dict) -> dict:
 
 def load() -> dict:
     path = config_path()
+    user = {}
     if os.path.exists(path):
         try:
             with open(path, encoding="utf-8") as f:
                 user = json.load(f)
-            if user.get("layout_version") != LAYOUT_VERSION:
-                # new default layout: keep connection + mouse settings only
-                user = {k: user[k] for k in ("host", "user", "mouse", "style") if k in user}
-                cfg = _merge(DEFAULTS, user)
-                cfg["on_foot"], cfg["vehicle"] = style_layout(cfg.get("style", "rdr2"))
-                save(cfg)
-                return cfg
-            return _merge(DEFAULTS, user)
         except (OSError, ValueError):
-            pass
-    cfg = copy.deepcopy(DEFAULTS)
+            user = {}
+    if user.get("layout_version") != LAYOUT_VERSION:
+        # new layout: keep only the connection
+        user = {k: user[k] for k in ("host", "user") if k in user}
+    cfg = build_layout(_merge(DEFAULTS, user))
     save(cfg)
     return cfg
 
 
 def save(cfg: dict):
+    data = {k: v for k, v in cfg.items()
+            if k not in ("on_foot", "vehicle", "vehicle_key", "auto_vehicle_key",
+                         "minigame_key", "minigame_left_key")}
     with open(config_path(), "w", encoding="utf-8") as f:
-        json.dump(cfg, f, indent=2, ensure_ascii=False)
+        json.dump(data, f, indent=2, ensure_ascii=False)

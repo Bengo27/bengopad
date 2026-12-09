@@ -93,7 +93,8 @@ class Mapper:
         with self._lock:
             if name in self._held or name in self._grab_btn:
                 return  # key auto-repeat
-            if self.vehicle and self.hotwire_phase and name in ("MOUSE_LEFT", "MOUSE_RIGHT"):
+            if self.vehicle and self.hotwire_phase and self.cfg.get("auto_vehicle_key") \
+                    and name in ("MOUSE_LEFT", "MOUSE_RIGHT"):
                 self._grab_start(name, "L" if name == "MOUSE_LEFT" else "R")
                 return
             if self.vehicle and name in ("W", "S"):
@@ -118,6 +119,14 @@ class Mapper:
                 self._grab_start("__CAPS__", "R")
             else:
                 self._grab_end("__CAPS__")
+
+    def grab_left(self, on: bool):
+        """Grab-left key held: the mouse moves the left stick."""
+        with self._lock:
+            if on:
+                self._grab_start("__LGRAB__", "L")
+            else:
+                self._grab_end("__LGRAB__")
 
     def auto_vehicle(self) -> bool:
         """The enter/exit key (F) was pressed. Return True if the layout changed."""

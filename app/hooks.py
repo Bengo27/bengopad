@@ -67,6 +67,8 @@ class InputHooks:
         self.on_vehicle = on_vehicle
         self.cfg = cfg
         self.capturing = False
+        self.listener = None       # rebinding: called with the next key/button
+        self._swallow_up = None
         self._down = set()
         self._center = (0, 0)
         self._thread = None
@@ -92,6 +94,18 @@ class InputHooks:
         else:
             self.mapper.release_all()
         self.capturing = on
+
+    def listen(self, callback):
+        """The next key / mouse button pressed goes to callback(name), not the game."""
+        self.listener = callback
+
+    def _take_listen(self, name):
+        cb, self.listener = self.listener, None
+        self._swallow_up = name
+        try:
+            cb(name)
+        except Exception:  # pylint: disable=broad-except
+            pass
 
     # ---------- hook thread ----------
     def _run(self):
@@ -119,35 +133,68 @@ class InputHooks:
         else:
             self._down.discard(vk)
 
+        name = VK_NAME.get(vk)
+        if self.listener and down and not repeat and name:
+            self._take_listen(name)
+            return 1
+        if not down and self._swallow_up and name == self._swallow_up:
+            self._swallow_up = None
+            return 1
         if vk == VK.get(self.cfg["toggle_key"]):
             if down and not repeat:
                 self.on_toggle()
             return 1
         if not self.capturing:
             return user32.CallNextHookEx(None, code, wparam, lparam)
-        if vk == VK.get(self.cfg["vehicle_key"]):
+        if vk == VK.get(self.cfg.get("vehicle_key") or "-"):
             if down and not repeat:
                 self.on_vehicle()
             return 1
-        if vk == VK.get(self.cfg.get("minigame_key", "")):
+        if vk == VK.get(self.cfg.get("minigame_key") or "-"):
             if not repeat and self.on_minigame:
-                self.on_minigame(down)   # held = minigame, released = normal
+                self.on_minigame(down)   # held = mouse moves the right stick
             return 1
-        name = VK_NAME.get(vk)
+        if vk == VK.get(self.cfg.get("minigame_left_key") or "-"):
+            if not repeat:
+                self.mapper.grab_left(down)
+            return 1
         if name:
             if down:
                 self.mapper.input_down(name)
-                if not repeat and name == self.cfg.get("auto_vehicle_key"):
+                if not repeat and name and name == self.cfg.get("auto_vehicle_key"):
                     self.on_vehicle(auto=True)
             else:
                 self.mapper.input_up(name)
         return 1
 
+    def _mouse_name(self, wparam, info):
+        if wparam in MOUSE_BTN:
+            return MOUSE_BTN[wparam]
+        if wparam in (WM_XBUTTONDOWN, WM_XBUTTONUP):
+            name = "MOUSE_X1" if (info.mouseData >> 16) == 1 else "MOUSE_X2"
+            return name, wparam == WM_XBUTTONDOWN
+        if wparam == WM_MOUSEWHEEL:
+            delta = ctypes.c_short(info.mouseData >> 16).value
+            return ("WHEEL_UP" if delta > 0 else "WHEEL_DOWN"), True
+        return None, False
+
     def _ms(self, code, wparam, lparam):
-        if code != 0 or not self.capturing:
+        if code != 0:
             return user32.CallNextHookEx(None, code, wparam, lparam)
         info = ctypes.cast(lparam, ctypes.POINTER(MSLLHOOKSTRUCT)).contents
         if info.flags & LLMHF_INJECTED:
+            return user32.CallNextHookEx(None, code, wparam, lparam)
+        if self.listener or self._swallow_up:
+            name, down = self._mouse_name(wparam, info)
+            if name and down and self.listener:
+                self._take_listen(name)
+                if name.startswith("WHEEL"):
+                    self._swallow_up = None
+                return 1
+            if name and not down and name == self._swallow_up:
+                self._swallow_up = None
+                return 1
+        if not self.capturing:
             return user32.CallNextHookEx(None, code, wparam, lparam)
         if wparam == WM_MOUSEMOVE:
             self.mapper.add_mouse(info.pt.x - self._center[0], info.pt.y - self._center[1])

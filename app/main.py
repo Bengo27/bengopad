@@ -1,4 +1,4 @@
-"""Bengo Pad - play PS5 with keyboard & mouse while Veyra (or any capture app) shows the picture."""
+"""Bengo Pad - play PS5 with keyboard & mouse over Remote Play."""
 import ctypes
 import logging
 import os
@@ -15,7 +15,7 @@ import config  # noqa: E402
 from mapper import Mapper  # noqa: E402
 
 APP = "Bengo Pad"
-VERSION = "0.7.0"
+VERSION = "0.8.0"
 
 try:
     ctypes.windll.shcore.SetProcessDpiAwareness(2)
@@ -34,6 +34,22 @@ import rp  # noqa: E402  (after logging setup)
 import updater  # noqa: E402
 from hooks import InputHooks  # noqa: E402
 
+# ---------- look ----------
+BG = "#f4f1ea"
+SIDE = "#ece8de"
+CARD = "#fffdf8"
+LINE = "#e2dccf"
+INK = "#1f1d1a"
+MUTED = "#6b665c"
+ACCENT = "#4b3fd8"
+ACCENT_HI = "#3b30c0"
+GREEN = "#1f9d55"
+AMBER = "#d99a00"
+RED = "#c0392b"
+PILL = "#ffffff"
+PAD = "#e9e4d8"
+FONT = "Segoe UI"
+
 
 def beep(on: bool):
     def _b():
@@ -45,6 +61,34 @@ def beep(on: bool):
     threading.Thread(target=_b, daemon=True).start()
 
 
+def card(parent, **kw):
+    return tk.Frame(parent, bg=CARD, highlightbackground=LINE, highlightthickness=1, **kw)
+
+
+def flat_button(parent, text, command, primary=False, **kw):
+    bg = ACCENT if primary else CARD
+    fg = "white" if primary else INK
+    b = tk.Button(parent, text=text, command=command, bg=bg, fg=fg, bd=0,
+                  activebackground=ACCENT_HI if primary else PAD,
+                  activeforeground=fg, font=(FONT, 11, "bold" if primary else "normal"),
+                  padx=16, pady=6, cursor="hand2", relief="flat",
+                  highlightbackground=LINE, highlightthickness=0 if primary else 1, **kw)
+    return b
+
+
+# Where each button's label sits on the controller drawing (canvas 880 x 620)
+SPOTS = {
+    "L2": (230, 52), "R2": (650, 52),
+    "L1": (230, 108), "R1": (650, 108),
+    "UP": (190, 186), "LEFT": (62, 270), "RIGHT": (316, 290), "DOWN": (190, 352),
+    "SHARE": (300, 222), "TOUCHPAD": (440, 160), "OPTIONS": (582, 222),
+    "TRIANGLE": (700, 166), "SQUARE": (578, 290), "CIRCLE": (826, 270), "CROSS": (700, 372),
+    "LS_UP": (355, 322), "LS_LEFT": (250, 386), "LS_RIGHT": (450, 386), "LS_DOWN": (355, 452),
+    "PS": (440, 500),
+}
+INSIDE = {"L3": (355, 386), "R3": (545, 386)}   # text drawn on the sticks
+
+
 class App:
     def __init__(self):
         self.cfg = config.load()
@@ -54,275 +98,654 @@ class App:
         self.link.log_dir = config.config_dir()
         self.hooks = InputHooks(self.mapper, self.toggle_capture, self.toggle_vehicle,
                                 self.cfg, self.toggle_minigame)
+        self.consoles = {}          # ip -> discovery info
+        self.linked = None
+        self.conn_state = "Not connected"
+        self._listening = None
+        self._update = None
 
         self.root = tk.Tk()
         self.root.title(f"{APP} {VERSION}")
-        self.root.geometry("500x700")
-        self.root.resizable(False, True)
+        self.root.geometry("1220x860")
+        self.root.minsize(1100, 780)
+        self.root.configure(bg=BG)
         self.root.protocol("WM_DELETE_WINDOW", self.quit)
+        self.root.option_add("*Checkbutton.highlightThickness", 0)
+        self.root.option_add("*Radiobutton.highlightThickness", 0)
+        self.root.option_add("*Checkbutton.activeBackground", CARD)
+        self.root.option_add("*Radiobutton.activeBackground", CARD)
+        self.root.option_add("*Checkbutton.borderWidth", 0)
+        self.root.option_add("*Radiobutton.borderWidth", 0)
+        self._style()
         self._build()
         self._fix_clipboard_keys()
         self._start_tray()
         self.hooks.start()
         self.root.after(50, self._poll)
+        self.root.after(300, self._scan)
         self._refresh_account()
         self._bg(lambda: updater.check(VERSION), self._update_found, quiet=True)
 
-    # ---------- updates ----------
-    def _update_found(self, result):
-        if not result:
-            return
-        ver, url = result
-        self._update = (ver, url)
-        self.update_btn.config(text=f"Update to {ver}")
-        self.update_btn.pack(fill="x", padx=10, pady=(4, 0), after=self.capture_lbl)
-
-    def do_update(self):
-        ver, url = self._update
-        if not updater.can_self_update():
-            webbrowser.open(f"https://github.com/{updater.REPO}/releases/latest")
-            return
-        if not messagebox.askyesno(APP, f"Download version {ver} and restart Bengo Pad?"):
-            return
-        self.update_btn.config(text="Downloading...", state="disabled")
-
-        def prog(frac):
-            self.ui_q.put(("call", lambda: self.update_btn.config(text=f"Downloading... {int(frac * 100)}%")))
-
-        def done(_):
-            self.quit()
-        self._bg(lambda: updater.download_and_restart(url, prog), done, "Update failed")
-
-    # ---------- system tray ----------
-    def _start_tray(self):
-        self.tray = None
+    # ================= layout =================
+    def _style(self):
+        st = ttk.Style(self.root)
         try:
-            import pystray
-            from PIL import Image, ImageDraw
-        except Exception:  # pylint: disable=broad-except
-            logging.exception("tray unavailable")
-            return
+            st.theme_use("clam")
+        except tk.TclError:
+            pass
+        st.configure("TCombobox", fieldbackground=CARD, background=CARD, padding=6,
+                     arrowsize=16, bordercolor=LINE)
+        st.configure("Treeview", background=CARD, fieldbackground=CARD, rowheight=30,
+                     font=(FONT, 11), bordercolor=LINE)
+        st.configure("Treeview.Heading", font=(FONT, 11, "bold"), background=SIDE)
+        st.configure("Horizontal.TScale", background=CARD)
 
-        def dot(color):
-            img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
-            d = ImageDraw.Draw(img)
-            d.ellipse((4, 4, 60, 60), fill=color)
-            d.text((22, 20), "B", fill="white")
-            return img
-        self._icons = {True: dot("#0a7d2c"), False: dot("#555555")}
-        menu = pystray.Menu(
-            pystray.MenuItem("Show Bengo Pad", lambda *_: self.ui_q.put(("call", self.show)), default=True),
-            pystray.MenuItem("Quit", lambda *_: self.ui_q.put(("call", self.quit))))
-        self.tray = pystray.Icon("BengoPad", self._icons[False], "Bengo Pad - capture OFF", menu)
-        self.tray.run_detached()
-
-    def _tray_state(self, on: bool):
-        if self.tray:
-            self.tray.icon = self._icons[on]
-            self.tray.title = f"Bengo Pad - capture {'ON' if on else 'OFF'}"
-
-    def hide(self):
-        if self.tray:
-            self.root.withdraw()
-
-    def show(self):
-        self.root.deiconify()
-        self.root.lift()
-        self.root.focus_force()
-
-    # ---------- clipboard (works with Hebrew keyboard layout too) ----------
-    def _fix_clipboard_keys(self):
-        actions = {86: "<<Paste>>", 67: "<<Copy>>", 88: "<<Cut>>"}
-
-        def on_ctrl(event):
-            if event.keysym.lower() in ("v", "c", "x", "a"):
-                return None  # English layout - Tk already handles it
-            if event.keycode in actions:
-                event.widget.event_generate(actions[event.keycode])
-                return "break"
-            if event.keycode == 65 and hasattr(event.widget, "select_range"):
-                event.widget.select_range(0, "end")
-                return "break"
-            return None
-
-        menu = tk.Menu(self.root, tearoff=0)
-
-        def on_right(event):
-            w = event.widget
-            menu.delete(0, "end")
-            for label, ev in (("Paste", "<<Paste>>"), ("Copy", "<<Copy>>"), ("Cut", "<<Cut>>")):
-                menu.add_command(label=label, command=lambda e=ev: w.event_generate(e))
-            menu.tk_popup(event.x_root, event.y_root)
-
-        for cls in ("Entry", "TEntry"):
-            self.root.bind_class(cls, "<Control-KeyPress>", on_ctrl, add="+")
-            self.root.bind_class(cls, "<Button-3>", on_right, add="+")
-
-    # ---------- UI ----------
     def _build(self):
-        pad = {"padx": 10, "pady": 4}
-        big = ("Segoe UI", 16, "bold")
+        side = tk.Frame(self.root, bg=SIDE, width=250)
+        side.pack(side="left", fill="y")
+        side.pack_propagate(False)
+        head = tk.Frame(side, bg=SIDE)
+        head.pack(fill="x", padx=18, pady=(22, 26))
+        tk.Label(head, text="🎮", bg=ACCENT, fg="white", font=(FONT, 18),
+                 width=2).pack(side="left")
+        tk.Label(head, text=" Bengo Pad", bg=SIDE, fg=INK,
+                 font=(FONT, 17, "bold")).pack(side="left")
 
-        self.capture_lbl = tk.Label(self.root, text="CAPTURE OFF", font=big,
-                                    fg="white", bg="#444", pady=8)
-        self.capture_lbl.pack(fill="x")
-        self.update_btn = tk.Button(self.root, text="Update", bg="#1f6feb", fg="white",
-                                    font=("Segoe UI", 10, "bold"), relief="flat",
-                                    command=self.do_update)
-        tk.Label(self.root, text=f"{self.cfg['toggle_key']} = capture on/off     "
-                 f"{self.cfg.get('auto_vehicle_key')} = enter/exit car (switches layout, "
-                 f"{self.cfg['vehicle_key']} = fix)\n"
-                 "Hotwire (after F, before driving): hold LMB = mouse moves L stick,\n"
-                 "hold RMB = mouse moves R stick. Press W to drive.\n"
-                 "Capture ON hides this window to the tray (click the tray icon to open)",
-                 font=("Segoe UI", 9)).pack(**pad)
+        self.pages = {}
+        self.nav = {}
+        main = tk.Frame(self.root, bg=BG)
+        main.pack(side="left", fill="both", expand=True, padx=22, pady=18)
+        self._build_top(main)
+        self.page_host = tk.Frame(main, bg=BG)
+        self.page_host.pack(fill="both", expand=True, pady=(14, 0))
 
-        box = ttk.LabelFrame(self.root, text="PS5")
-        box.pack(fill="x", **pad)
-        row = ttk.Frame(box)
-        row.pack(fill="x", pady=3)
-        ttk.Label(row, text="IP:").pack(side="left", padx=4)
+        for name, icon, builder in [("Controller", "🎮", self._page_controller),
+                                    ("Keys", "⌨", self._page_keys),
+                                    ("Combos", "⧉", self._page_combos),
+                                    ("Mouse", "🖱", self._page_mouse),
+                                    ("Games", "▶", self._page_games),
+                                    ("Extras", "☰", self._page_extras)]:
+            b = tk.Label(side, text=f"  {icon}   {name}", anchor="w", bg=SIDE, fg=INK,
+                         font=(FONT, 13), padx=14, pady=10, cursor="hand2")
+            b.pack(fill="x", padx=12, pady=2)
+            b.bind("<Button-1>", lambda _e, n=name: self.show_page(n))
+            self.nav[name] = b
+            frame = tk.Frame(self.page_host, bg=BG)
+            builder(frame)
+            self.pages[name] = frame
+        tk.Label(side, text=f"v{VERSION}", bg=SIDE, fg=MUTED,
+                 font=(FONT, 10)).pack(side="bottom", anchor="w", padx=26, pady=16)
+        self.show_page("Controller")
+
+    def show_page(self, name):
+        for n, f in self.pages.items():
+            f.pack_forget()
+            self.nav[n].config(bg=SIDE, font=(FONT, 13))
+        self.pages[name].pack(fill="both", expand=True)
+        self.nav[name].config(bg=CARD, font=(FONT, 13, "bold"))
+        if name == "Keys":
+            self._fill_keys()
+        elif name == "Combos":
+            self._fill_combos()
+
+    def _build_top(self, parent):
+        top = card(parent)
+        top.pack(fill="x")
+        row = tk.Frame(top, bg=CARD)
+        row.pack(fill="x", padx=16, pady=12)
+        tk.Label(row, text="PS5", bg=CARD, fg=MUTED, font=(FONT, 11)).pack(side="left", padx=(0, 10))
         self.host_var = tk.StringVar(value=self.cfg.get("host", ""))
-        ttk.Entry(row, textvariable=self.host_var, width=18).pack(side="left")
-        ttk.Button(row, text="Find", command=self.find).pack(side="left", padx=4)
-        row2 = ttk.Frame(box)
-        row2.pack(fill="x", pady=3)
-        self.account_lbl = ttk.Label(row2, text="PSN account: -")
-        self.account_lbl.pack(side="left", padx=4)
-        ttk.Button(row2, text="Link account...", command=self.link_wizard).pack(side="right", padx=4)
-        row3 = ttk.Frame(box)
-        row3.pack(fill="x", pady=3)
-        self.connect_btn = ttk.Button(row3, text="Connect", command=self.connect)
-        self.connect_btn.pack(side="left", padx=4)
-        ttk.Button(row3, text="Disconnect", command=self.link.disconnect).pack(side="left")
-        self.status_lbl = ttk.Label(box, text="Not connected", foreground="#a00")
-        self.status_lbl.pack(anchor="w", padx=4, pady=3)
-        self.live_lbl = ttk.Label(box, text="Sending: -", foreground="#555")
-        self.live_lbl.pack(anchor="w", padx=4, pady=(0, 3))
-        trow = ttk.Frame(box)
-        trow.pack(fill="x", pady=(0, 3))
-        ttk.Label(trow, text="Car test:", foreground="#a60").pack(side="left", padx=4)
-        for label in ("On foot", "In car", "Driving", "Out of car"):
-            ttk.Button(trow, text=label, width=9,
-                       command=lambda t=label: self._mark(t)).pack(side="left", padx=1)
-        ttk.Button(trow, text="Log folder", command=self._open_logs).pack(side="right", padx=4)
+        self.host_box = ttk.Combobox(row, textvariable=self.host_var, width=24, font=(FONT, 12))
+        self.host_box.pack(side="left")
+        self.host_box.bind("<<ComboboxSelected>>", lambda _e: self._host_changed())
+        self.host_box.bind("<FocusOut>", lambda _e: self._host_changed())
+        flat_button(row, "Pair…", self.link_wizard).pack(side="left", padx=(12, 6))
+        self.connect_btn = flat_button(row, "Connect", self.connect_toggle, primary=True)
+        self.connect_btn.pack(side="left", padx=6)
+        self.update_btn = flat_button(row, "Update", self.do_update)
+        self.top_status = tk.Label(row, text="scanning, no PS5 yet", bg=CARD, fg=MUTED,
+                                   font=(FONT, 11))
+        self.top_status.pack(side="right")
 
-        mbox = ttk.LabelFrame(self.root, text="Mouse -> right stick")
-        mbox.pack(fill="x", **pad)
+        info = card(parent)
+        info.pack(fill="x", pady=(12, 0))
+        irow = tk.Frame(info, bg=CARD)
+        irow.pack(fill="x", padx=16, pady=12)
+        self.dot = tk.Canvas(irow, width=16, height=16, bg=CARD, highlightthickness=0)
+        self.dot.pack(side="left", anchor="n", pady=4)
+        self.dot_id = self.dot.create_oval(2, 2, 14, 14, fill=MUTED, outline="")
+        texts = tk.Frame(irow, bg=CARD)
+        texts.pack(side="left", fill="x", expand=True, padx=10)
+        self.info_main = tk.Label(texts, text="", bg=CARD, fg=INK, font=(FONT, 12, "bold"),
+                                  anchor="w", justify="left", wraplength=640)
+        self.info_main.pack(fill="x")
+        self.info_sub = tk.Label(texts, text="Double-click any button on the controller to change its key.",
+                                 bg=CARD, fg=MUTED, font=(FONT, 11), anchor="w")
+        self.info_sub.pack(fill="x", pady=(2, 0))
+        self.play_chip = tk.Label(irow, text="", bg=PAD, fg=INK, font=(FONT, 12, "bold"),
+                                  padx=14, pady=8)
+        self.play_chip.pack(side="right")
+        self._paint_info()
+
+    # ---------- Controller page ----------
+    def _page_controller(self, f):
+        box = card(f)
+        box.pack(fill="both", expand=True)
+        self.cv = tk.Canvas(box, width=880, height=620, bg=CARD, highlightthickness=0)
+        self.cv.pack(expand=True, pady=6)
+        self._draw_pad()
+        self._draw_labels()
+
+    def _draw_pad(self):
+        c = self.cv
+        # triggers / bumpers
+        for x0 in (150, 570):
+            c.create_rectangle(x0, 26, x0 + 160, 82, fill=PAD, outline="")
+            c.create_rectangle(x0 - 10, 88, x0 + 170, 126, fill=PAD, outline="")
+        body = [190, 132, 330, 120, 550, 120, 690, 132, 760, 190, 800, 300, 825, 410,
+                815, 490, 750, 515, 690, 480, 630, 440, 250, 440, 190, 480, 130, 515,
+                65, 490, 55, 410, 80, 300, 120, 190]
+        c.create_polygon(body, smooth=True, fill="white", outline=INK, width=2)
+        c.create_rectangle(375, 135, 505, 280, fill="#f7f4ee", outline=LINE, width=2)
+        for x in (300, 580):  # create / options slots
+            c.create_rectangle(x - 6, 160, x + 6, 195, fill=PAD, outline="")
+        # d-pad
+        cx, cy = 190, 270
+        for dx, dy, ch in ((0, -42, "▲"), (0, 42, "▼"), (-42, 0, "◀"), (42, 0, "▶")):
+            c.create_rectangle(cx + dx - 19, cy + dy - 19, cx + dx + 19, cy + dy + 19,
+                               fill=PAD, outline="")
+            c.create_text(cx + dx, cy + dy, text=ch, fill=MUTED, font=(FONT, 13))
+        # face buttons
+        fx, fy = 700, 270
+        for dx, dy, ch in ((0, -50, "△"), (-50, 0, "□"), (50, 0, "○"), (0, 50, "✕")):
+            c.create_oval(fx + dx - 24, fy + dy - 24, fx + dx + 24, fy + dy + 24,
+                          fill=PAD, outline="")
+            c.create_text(fx + dx, fy + dy, text=ch, fill=MUTED, font=(FONT, 20))
+        # sticks
+        c.create_oval(250, 310, 640, 470, fill="#f4f0e8", outline="")
+        for sx in (355, 545):
+            c.create_oval(sx - 50, 336, sx + 50, 436, fill=PAD, outline="")
+            c.create_oval(sx - 34, 352, sx + 34, 420, fill="white", outline=LINE, width=2)
+        c.create_oval(428, 410, 452, 434, fill=PAD, outline="")
+        c.create_text(440, 422, text="PS", fill=MUTED, font=(FONT, 7, "bold"))
+
+    def _pill(self, x, y, text, tag, hot=False):
+        c = self.cv
+        c.delete(tag)
+        t = c.create_text(x, y, text=text, font=(FONT, 11, "bold"), fill=INK, tags=(tag, "pill"))
+        x0, y0, x1, y1 = c.bbox(t)
+        r = 12
+        pts = [x0 - r, y0 - 5, x1 + r, y0 - 5, x1 + r, y1 + 5, x0 - r, y1 + 5]
+        bg = c.create_polygon(
+            [pts[0] + r, pts[1], pts[2] - r, pts[1], pts[2], pts[1], pts[2], pts[1] + r,
+             pts[2], pts[5] - r, pts[2], pts[5], pts[2] - r, pts[5], pts[0] + r, pts[5],
+             pts[0], pts[5], pts[0], pts[5] - r, pts[0], pts[1] + r, pts[0], pts[1]],
+            smooth=True, fill="#fff3c4" if hot else PILL, outline=AMBER if hot else LINE,
+            width=2 if hot else 1, tags=(tag, "pill"))
+        c.tag_raise(t)
+        return bg
+
+    def _draw_labels(self):
+        b = self.cfg["buttons"]
+        for btn, (x, y) in SPOTS.items():
+            hot = self._listening == btn
+            label = "press a key…" if hot else \
+                f"{config.BUTTON_LABELS[btn]} → {config.key_label(b.get(btn, ''))}"
+            tag = f"lbl_{btn}"
+            self._pill(x, y, label, tag, hot)
+            self.cv.tag_bind(tag, "<Double-Button-1>", lambda _e, k=btn: self.rebind(k))
+            self.cv.tag_bind(tag, "<Button-3>", lambda _e, k=btn: self.clear_button(k))
+            self.cv.tag_bind(tag, "<Enter>", lambda _e: self.cv.config(cursor="hand2"))
+            self.cv.tag_bind(tag, "<Leave>", lambda _e: self.cv.config(cursor=""))
+        for btn, (x, y) in INSIDE.items():
+            tag = f"lbl_{btn}"
+            self.cv.delete(tag)
+            hot = self._listening == btn
+            txt = "press…" if hot else f"{btn} →\n{config.key_label(b.get(btn, ''))}"
+            self.cv.create_text(x, y, text=txt, font=(FONT, 10, "bold"), justify="center",
+                                fill=AMBER if hot else INK, tags=(tag,))
+            self.cv.create_oval(x - 34, y - 34, x + 34, y + 34, outline="", fill="",
+                                tags=(tag,))
+            self.cv.tag_bind(tag, "<Double-Button-1>", lambda _e, k=btn: self.rebind(k))
+            self.cv.tag_bind(tag, "<Button-3>", lambda _e, k=btn: self.clear_button(k))
+        # fixed + combos + start key
+        self._pill(545, 452, "RS → Mouse", "lbl_RS")
+        combos = "   ".join(f"{config.key_label(c['key'])} → {c['buttons'].replace('+', ' + ')}"
+                            for c in self.cfg.get("combos", [])) or "no combos"
+        self._pill(440, 550, combos, "lbl_combos")
+        self.cv.tag_bind("lbl_combos", "<Double-Button-1>", lambda _e: self.show_page("Combos"))
+        hot = self._listening == "__toggle__"
+        self._pill(440, 600, "press a key…" if hot else
+                   f"Start / stop playing → {config.key_label(self.cfg['toggle_key'])}",
+                   "lbl_toggle", hot)
+        self.cv.tag_bind("lbl_toggle", "<Double-Button-1>", lambda _e: self.rebind("__toggle__"))
+
+    # ---------- Keys page ----------
+    def _page_keys(self, f):
+        box = card(f)
+        box.pack(fill="both", expand=True)
+        tk.Label(box, text="Every controller button and its key. Double-click a row to change it, "
+                 "Delete to clear it.", bg=CARD, fg=MUTED, font=(FONT, 11)).pack(anchor="w", padx=16, pady=(14, 8))
+        self.keys_tv = ttk.Treeview(box, columns=("btn", "key"), show="headings", height=18)
+        self.keys_tv.heading("btn", text="Controller")
+        self.keys_tv.heading("key", text="Key / mouse")
+        self.keys_tv.column("btn", width=260)
+        self.keys_tv.column("key", width=260)
+        self.keys_tv.pack(fill="both", expand=True, padx=16, pady=(0, 16))
+        self.keys_tv.bind("<Double-Button-1>", lambda _e: self._keys_action(self.rebind))
+        self.keys_tv.bind("<Delete>", lambda _e: self._keys_action(self.clear_button))
+
+    def _keys_action(self, fn):
+        sel = self.keys_tv.selection()
+        if sel:
+            fn(sel[0])
+
+    def _fill_keys(self):
+        tv = self.keys_tv
+        tv.delete(*tv.get_children())
+        for btn, label in config.BUTTON_LABELS.items():
+            key = "press a key…" if self._listening == btn else \
+                config.key_label(self.cfg["buttons"].get(btn, ""))
+            tv.insert("", "end", iid=btn, values=(label, key))
+
+    # ---------- Combos page ----------
+    def _page_combos(self, f):
+        box = card(f)
+        box.pack(fill="both", expand=True)
+        tk.Label(box, text="A combo is one key that presses several controller buttons at once "
+                 "(e.g. Mouse 4 → L3 + R3 for the special ability).", bg=CARD, fg=MUTED,
+                 font=(FONT, 11)).pack(anchor="w", padx=16, pady=(14, 8))
+        self.combo_tv = ttk.Treeview(box, columns=("key", "btns"), show="headings", height=10)
+        self.combo_tv.heading("key", text="Key")
+        self.combo_tv.heading("btns", text="Presses")
+        self.combo_tv.column("key", width=200)
+        self.combo_tv.column("btns", width=360)
+        self.combo_tv.pack(fill="x", padx=16)
+        row = tk.Frame(box, bg=CARD)
+        row.pack(fill="x", padx=16, pady=12)
+        flat_button(row, "Add combo", self.add_combo, primary=True).pack(side="left")
+        flat_button(row, "Remove", self.remove_combo).pack(side="left", padx=8)
+        self.combo_hint = tk.Label(box, text="", bg=CARD, fg=AMBER, font=(FONT, 11, "bold"))
+        self.combo_hint.pack(anchor="w", padx=16)
+
+    def _fill_combos(self):
+        tv = self.combo_tv
+        tv.delete(*tv.get_children())
+        for i, c in enumerate(self.cfg.get("combos", [])):
+            tv.insert("", "end", iid=str(i),
+                      values=(config.key_label(c["key"]), c["buttons"].replace("+", " + ")))
+
+    def add_combo(self):
+        dlg = tk.Toplevel(self.root, bg=CARD)
+        dlg.title("New combo")
+        dlg.transient(self.root)
+        tk.Label(dlg, text="Which buttons should the key press together?", bg=CARD,
+                 font=(FONT, 12, "bold")).pack(padx=16, pady=(14, 8), anchor="w")
+        grid = tk.Frame(dlg, bg=CARD)
+        grid.pack(padx=16)
+        vars_ = {}
+        for i, (btn, label) in enumerate(config.BUTTON_LABELS.items()):
+            v = tk.BooleanVar()
+            tk.Checkbutton(grid, text=label, variable=v, bg=CARD, font=(FONT, 11),
+                           anchor="w").grid(row=i // 4, column=i % 4, sticky="w", padx=6, pady=2)
+            vars_[btn] = v
+
+        def ok():
+            chosen = [b for b, v in vars_.items() if v.get()]
+            dlg.destroy()
+            if len(chosen) < 1:
+                return
+            self.combo_hint.config(text="Now press the key or mouse button for this combo…")
+            self.hooks.listen(lambda name: self.ui_q.put(("call", lambda: self._combo_key(name, chosen))))
+        flat_button(dlg, "Next: choose the key", ok, primary=True).pack(pady=14)
+
+    def _combo_key(self, name, buttons):
+        self.combo_hint.config(text="")
+        if name == "BACKSPACE":
+            return
+        if name == self.cfg["toggle_key"]:
+            messagebox.showinfo(APP, f"{config.key_label(name)} is the start/stop key.")
+            return
+        self._free_key(name)
+        self.cfg["combos"].append({"key": name, "buttons": "+".join(buttons)})
+        self._mapping_changed()
+
+    def remove_combo(self):
+        sel = self.combo_tv.selection()
+        if sel:
+            del self.cfg["combos"][int(sel[0])]
+            self._mapping_changed()
+
+    # ---------- Mouse page ----------
+    def _page_mouse(self, f):
+        box = card(f)
+        box.pack(fill="x")
+        tk.Label(box, text="Mouse → right stick", bg=CARD, fg=INK,
+                 font=(FONT, 14, "bold")).pack(anchor="w", padx=18, pady=(16, 4))
         self.sliders = {}
         self._slider_lbls = {}
-        for key, label, lo, hi in [("sensitivity", "Sensitivity", 0.2, 5.0),
-                                   ("curve", "Curve (low = snappy)", 0.4, 2.0),
-                                   ("anti_deadzone", "Anti-deadzone", 0.0, 0.4),
-                                   ("smoothing", "Smoothing", 0.0, 0.9)]:
-            r = ttk.Frame(mbox)
-            r.pack(fill="x")
-            ttk.Label(r, text=label, width=20).pack(side="left", padx=4)
+        for key, label, lo, hi, tip in [
+                ("sensitivity", "Sensitivity", 0.2, 5.0, "How fast the camera turns"),
+                ("curve", "Curve", 0.4, 2.0, "1.0 = linear like a PC mouse, lower = snappier"),
+                ("anti_deadzone", "Anti-deadzone", 0.0, 0.4, "Raise if tiny movements do nothing"),
+                ("smoothing", "Smoothing", 0.0, 0.9, "0 = raw, higher = smoother")]:
+            r = tk.Frame(box, bg=CARD)
+            r.pack(fill="x", padx=18, pady=6)
+            tk.Label(r, text=label, bg=CARD, fg=INK, font=(FONT, 12), width=14,
+                     anchor="w").pack(side="left")
             var = tk.DoubleVar(value=float(self.cfg["mouse"][key]))
-            val = ttk.Label(r, text=f"{var.get():.2f}", width=5)
-            s = ttk.Scale(r, from_=lo, to=hi, variable=var,
-                          command=lambda _v, k=key, v=var, l=val: self._slide(k, v, l))
-            s.pack(side="left", fill="x", expand=True)
+            val = tk.Label(r, text=f"{var.get():.2f}", bg=CARD, fg=INK, width=5, font=(FONT, 12, "bold"))
+            ttk.Scale(r, from_=lo, to=hi, variable=var, length=320,
+                      command=lambda _v, k=key, v=var, l=val: self._slide(k, v, l)).pack(side="left", padx=8)
             val.pack(side="left")
+            tk.Label(r, text=tip, bg=CARD, fg=MUTED, font=(FONT, 10)).pack(side="left", padx=10)
             self.sliders[key] = var
             self._slider_lbls[key] = val
+        r = tk.Frame(box, bg=CARD)
+        r.pack(fill="x", padx=18, pady=(8, 18))
         self.inv_var = tk.BooleanVar(value=bool(self.cfg["mouse"].get("invert_y")))
-        prow = ttk.Frame(mbox)
-        prow.pack(fill="x", pady=2)
-        ttk.Checkbutton(prow, text="Invert Y", variable=self.inv_var,
-                        command=self._invert).pack(side="left", padx=4)
-        ttk.Button(prow, text="Default", command=lambda: self._preset("default")).pack(side="right", padx=4)
-        ttk.Button(prow, text="PC feel", command=lambda: self._preset("pc")).pack(side="right")
+        tk.Checkbutton(r, text="Invert Y", variable=self.inv_var, bg=CARD, font=(FONT, 12),
+                       command=self._invert).pack(side="left")
+        flat_button(r, "PC feel", lambda: self._preset("pc"), primary=True).pack(side="right")
+        flat_button(r, "Default", lambda: self._preset("default")).pack(side="right", padx=8)
+        tip = card(f)
+        tip.pack(fill="x", pady=12)
+        tk.Label(tip, justify="left", bg=CARD, fg=INK, font=(FONT, 11), text=(
+            "For the most PC-like aim, in GTA VI go to Settings › Controller and set:\n"
+            "   • Look / Aim Acceleration: lowest      • Aim Response Curve: Linear\n"
+            "   • Right-stick Deadzone: lowest         • Look / Aim Sensitivity: 12–14\n"
+            "Then tune Sensitivity here.")).pack(anchor="w", padx=18, pady=14)
 
-        kbox = ttk.LabelFrame(self.root, text="Key mapping")
-        kbox.pack(fill="x", **pad)
-        r0 = ttk.Frame(kbox)
-        r0.pack(fill="x", pady=3)
-        ttk.Label(r0, text="Style:").pack(side="left", padx=4)
-        self.style_var = tk.StringVar(value=config.STYLE_NAMES.get(self.cfg.get("style", "rdr2")))
-        cb = ttk.Combobox(r0, textvariable=self.style_var, state="readonly", width=14,
-                          values=list(config.STYLE_NAMES.values()))
-        cb.pack(side="left")
-        cb.bind("<<ComboboxSelected>>", self._style_changed)
-        r = ttk.Frame(kbox)
-        r.pack(fill="x", pady=3)
-        ttk.Button(r, text="Edit mapping (config.json)", command=self.edit_cfg).pack(side="left", padx=4)
-        ttk.Button(r, text="Reload", command=self.reload_cfg).pack(side="left")
-        tk.Label(self.root, justify="left", font=("Segoe UI", 9), fg="#555", text=(
-            "GTA 6 Default layout (RDR2 style):\n"
-            "LMB punch (shoot while holding RMB), RMB aim, Shift run,\n"
-            "Space jump, E interact,\n"
-            "F enter/exit vehicle,\n"
-            "R reload/melee, Ctrl crouch, Q cover, Tab holster, C look back,\n"
-            "M map, middle mouse = hold to throw, wheel = scope zoom,\n"
-            "Arrows = D-pad (Up phone).  In a car: W gas, S brake,\n"
-            "LMB shoot, Q/X indicators, H lights. Everything else stays the same\n"
-            "in a car.  GTA5 style: Z = minimap.")).pack(**pad)
+    PRESETS = {
+        "pc": {"curve": 1.0, "smoothing": 0.2, "anti_deadzone": 0.08},
+        "default": {"sensitivity": 1.0, "curve": 0.85, "smoothing": 0.45, "anti_deadzone": 0.18},
+    }
 
     def _slide(self, key, var, label):
         self.cfg["mouse"][key] = round(var.get(), 3)
         label.config(text=f"{var.get():.2f}")
         self._save_later()
 
-    PRESETS = {
-        # linear, little smoothing, small anti-deadzone. Pair with in-game:
-        # Look/Aim Acceleration lowest, Aim Response Curve Linear,
-        # right-stick Deadzone lowest, Look/Aim Sensitivity 12-14.
-        "pc": {"curve": 1.0, "smoothing": 0.2, "anti_deadzone": 0.08},
-        "default": {"sensitivity": 1.0, "curve": 0.85, "smoothing": 0.45, "anti_deadzone": 0.18},
-    }
-
     def _preset(self, name):
         for key, val in self.PRESETS[name].items():
             self.cfg["mouse"][key] = val
             self.sliders[key].set(val)
-            lbl = self._slider_lbls.get(key)
-            if lbl:
-                lbl.config(text=f"{val:.2f}")
-        config.save(self.cfg)
-        if name == "pc":
-            messagebox.showinfo(APP, (
-                "PC feel is on.\n\nFor best results, in GTA 6 go to Settings > Controller:\n"
-                "- Look / Aim Acceleration: lowest\n"
-                "- Aim Response Curve: Linear\n"
-                "- Deadzone (Right Stick): lowest\n"
-                "- Look / Aim Sensitivity: 12-14\n\n"
-                "Then adjust Sensitivity here until it feels right.\n"
-                "If the camera drifts by itself, raise Anti-deadzone a little."))
-
-    def _style_changed(self, _evt=None):
-        name = self.style_var.get()
-        style = next(k for k, v in config.STYLE_NAMES.items() if v == name)
-        foot, veh = config.style_layout(style)
-        self.mapper.release_all()
-        self.cfg["style"] = style
-        self.cfg["on_foot"] = foot
-        self.cfg["vehicle"] = veh
+            self._slider_lbls[key].config(text=f"{val:.2f}")
         config.save(self.cfg)
 
     def _invert(self):
         self.cfg["mouse"]["invert_y"] = self.inv_var.get()
         config.save(self.cfg)
 
-    def _save_later(self):
-        if getattr(self, "_save_job", None):
-            self.root.after_cancel(self._save_job)
-        self._save_job = self.root.after(400, lambda: config.save(self.cfg))
+    # ---------- Games page ----------
+    def _page_games(self, f):
+        box = card(f)
+        box.pack(fill="x")
+        r = tk.Frame(box, bg=CARD)
+        r.pack(fill="x", padx=18, pady=16)
+        tk.Label(r, text="GTA VI", bg=CARD, fg=INK, font=(FONT, 16, "bold")).pack(anchor="w")
+        tk.Label(r, text="Ready-made controls (GTA VI Default control scheme) and PC-like aim settings.",
+                 bg=CARD, fg=MUTED, font=(FONT, 11)).pack(anchor="w", pady=(2, 10))
+        flat_button(r, "Use GTA VI profile", self.apply_gta6, primary=True).pack(anchor="w")
 
+        drv = card(f)
+        drv.pack(fill="x", pady=12)
+        d = tk.Frame(drv, bg=CARD)
+        d.pack(fill="x", padx=18, pady=16)
+        tk.Label(d, text="Driving", bg=CARD, fg=INK, font=(FONT, 14, "bold")).pack(anchor="w")
+        self.drive_var = tk.StringVar(value=self.cfg.get("driving", "off"))
+        tk.Radiobutton(d, text="LMB = gas, RMB = brake (works everywhere, nothing to switch)",
+                       variable=self.drive_var, value="off", bg=CARD, font=(FONT, 11),
+                       command=self._drive_changed).pack(anchor="w", pady=2)
+        tk.Radiobutton(d, text="W = gas, S = brake — switch with a key while in a car",
+                       variable=self.drive_var, value="manual", bg=CARD, font=(FONT, 11),
+                       command=self._drive_changed).pack(anchor="w", pady=2)
+        kr = tk.Frame(d, bg=CARD)
+        kr.pack(anchor="w", padx=26, pady=4)
+        tk.Label(kr, text="Switch key:", bg=CARD, fg=MUTED, font=(FONT, 11)).pack(side="left")
+        self.drive_key_btn = flat_button(kr, config.key_label(self.cfg.get("drive_key", "")) or "set",
+                                         lambda: self.rebind("__drive__"))
+        self.drive_key_btn.pack(side="left", padx=8)
+        tk.Label(d, text="Automatic switching (like ConsoleProPS5) is being tested — see Extras › Car test.",
+                 bg=CARD, fg=AMBER, font=(FONT, 10, "bold")).pack(anchor="w", pady=(8, 0))
+
+    def apply_gta6(self):
+        config.apply_profile(self.cfg)
+        self._preset("pc")
+        self._mapping_changed()
+        self.info_sub.config(text="GTA VI profile applied.")
+
+    def _drive_changed(self):
+        self.cfg["driving"] = self.drive_var.get()
+        if self.cfg["driving"] == "manual" and not self.cfg.get("drive_key"):
+            self.cfg["drive_key"] = "B"
+            self.drive_key_btn.config(text="B")
+        self.mapper.set_vehicle(False)
+        self._mapping_changed()
+
+    # ---------- Extras page ----------
+    def _page_extras(self, f):
+        box = card(f)
+        box.pack(fill="x")
+        g = tk.Frame(box, bg=CARD)
+        g.pack(fill="x", padx=18, pady=14)
+        self.extra_btns = {}
+        for i, (what, label) in enumerate([("__toggle__", "Start / stop playing"),
+                                           ("__grabR__", "Hold: mouse moves the RIGHT stick (hotwire, slim jim)"),
+                                           ("__grabL__", "Hold: mouse moves the LEFT stick")]):
+            tk.Label(g, text=label, bg=CARD, fg=INK, font=(FONT, 12),
+                     anchor="w").grid(row=i, column=0, sticky="w", pady=5)
+            b = flat_button(g, self._extra_key_text(what), lambda w=what: self.rebind(w))
+            b.grid(row=i, column=1, sticky="w", padx=14)
+            self.extra_btns[what] = b
+        self.hide_var = tk.BooleanVar(value=self.cfg.get("hide_on_play", True))
+        self.beep_var = tk.BooleanVar(value=self.cfg.get("beeps", True))
+        tk.Checkbutton(box, text="Hide this window to the tray while playing", variable=self.hide_var,
+                       bg=CARD, font=(FONT, 11), command=self._extras_changed).pack(anchor="w", padx=14)
+        tk.Checkbutton(box, text="Beep when playing starts / stops", variable=self.beep_var,
+                       bg=CARD, font=(FONT, 11), command=self._extras_changed).pack(anchor="w", padx=14, pady=(0, 14))
+
+        test = card(f)
+        test.pack(fill="x", pady=12)
+        t = tk.Frame(test, bg=CARD)
+        t.pack(fill="x", padx=18, pady=14)
+        tk.Label(t, text="Car test (for automatic driving)", bg=CARD, fg=INK,
+                 font=(FONT, 14, "bold")).pack(anchor="w")
+        tk.Label(t, text="Connect, then press each button right before doing that step in the game. "
+                 "Send the packets.txt file from the log folder.", bg=CARD, fg=MUTED,
+                 font=(FONT, 11)).pack(anchor="w", pady=(2, 8))
+        tr = tk.Frame(t, bg=CARD)
+        tr.pack(anchor="w")
+        for label in ("On foot", "In car", "Driving", "Out of car"):
+            flat_button(tr, label, lambda x=label: self._mark(x)).pack(side="left", padx=(0, 6))
+        flat_button(tr, "Open log folder", self._open_logs).pack(side="left", padx=16)
+        self.live_lbl = tk.Label(t, text="Sending: -", bg=CARD, fg=MUTED, font=(FONT, 11))
+        self.live_lbl.pack(anchor="w", pady=(10, 0))
+
+    def _extra_key_text(self, what):
+        if self._listening == what:
+            return "press a key…"
+        key = {"__toggle__": self.cfg.get("toggle_key"),
+               "__grabR__": self.cfg.get("grab_right_key"),
+               "__grabL__": self.cfg.get("grab_left_key")}[what]
+        return config.key_label(key or "")
+
+    def _extras_changed(self):
+        self.cfg["hide_on_play"] = self.hide_var.get()
+        self.cfg["beeps"] = self.beep_var.get()
+        config.save(self.cfg)
+
+    # ================= rebinding =================
+    def rebind(self, what):
+        if self.hooks.capturing:
+            self.info_sub.config(text="Stop playing first, then change keys.")
+            return
+        self._listening = what
+        self._refresh_mapping_views()
+        self.info_sub.config(text="Press a key or mouse button…  (Backspace = cancel)")
+        self.hooks.listen(lambda name: self.ui_q.put(("call", lambda: self._assign(what, name))))
+
+    def _assign(self, what, name):
+        self._listening = None
+        self.info_sub.config(text="Double-click any button on the controller to change its key.")
+        if name != "BACKSPACE":
+            if what == "__toggle__":
+                if name.startswith(("MOUSE", "WHEEL")):
+                    self.info_sub.config(text="Start / stop must be a keyboard key.")
+                else:
+                    self._free_key(name)
+                    self.cfg["toggle_key"] = name
+            elif what in ("__grabR__", "__grabL__", "__drive__"):
+                if name.startswith(("MOUSE", "WHEEL")):
+                    self.info_sub.config(text="Use a keyboard key for this.")
+                elif name == self.cfg["toggle_key"]:
+                    self.info_sub.config(text="That is the start / stop key.")
+                else:
+                    self._free_key(name)
+                    field = {"__grabR__": "grab_right_key", "__grabL__": "grab_left_key",
+                             "__drive__": "drive_key"}[what]
+                    self.cfg[field] = name
+            else:
+                if name == self.cfg["toggle_key"]:
+                    self.info_sub.config(text=f"{config.key_label(name)} is the start / stop key.")
+                else:
+                    moved = self._free_key(name, keep=what)
+                    self.cfg["buttons"][what] = name
+                    if moved:
+                        self.info_sub.config(text=f"{config.key_label(name)} moved from "
+                                             f"{', '.join(moved)} to {config.BUTTON_LABELS[what]}.")
+        self._mapping_changed()
+
+    def _free_key(self, name, keep=None):
+        """A key does one thing: remove it from wherever else it is used."""
+        moved = []
+        for btn, key in self.cfg["buttons"].items():
+            if key == name and btn != keep:
+                self.cfg["buttons"][btn] = ""
+                moved.append(config.BUTTON_LABELS[btn])
+        before = len(self.cfg["combos"])
+        self.cfg["combos"] = [c for c in self.cfg["combos"] if c["key"] != name]
+        if len(self.cfg["combos"]) != before:
+            moved.append("a combo")
+        for field in ("grab_right_key", "grab_left_key", "drive_key"):
+            if self.cfg.get(field) == name:
+                self.cfg[field] = ""
+                moved.append(field.replace("_", " "))
+        return moved
+
+    def clear_button(self, btn):
+        self.cfg["buttons"][btn] = ""
+        self._mapping_changed()
+
+    def _mapping_changed(self):
+        config.build_layout(self.cfg)
+        self.mapper.release_all()
+        config.save(self.cfg)
+        self._refresh_mapping_views()
+
+    def _refresh_mapping_views(self):
+        self._draw_labels()
+        self._fill_keys()
+        self._fill_combos()
+        for what, b in self.extra_btns.items():
+            b.config(text=self._extra_key_text(what))
+        self.drive_key_btn.config(text="press a key…" if self._listening == "__drive__"
+                                  else config.key_label(self.cfg.get("drive_key", "")))
+
+    # ================= status =================
+    def _paint_info(self):
+        host = self.host_var.get().strip()
+        name = self.consoles.get(host, {}).get("host-name", "PS5")
+        if self.link.connected:
+            self.dot.itemconfig(self.dot_id, fill=GREEN)
+            self.info_main.config(text=f"Connected to {name}. Press "
+                                  f"{config.key_label(self.cfg['toggle_key'])} to start / stop playing.")
+        elif self.linked:
+            self.dot.itemconfig(self.dot_id, fill=MUTED)
+            self.info_main.config(text=f"Paired with {name}. Before you connect: PS5 on (not in rest "
+                                  "mode), controller on, and you're signed in to your user.")
+        else:
+            self.dot.itemconfig(self.dot_id, fill=AMBER)
+            self.info_main.config(text="Not paired yet. Pick your PS5 and click Pair… "
+                                  "(one time only).")
+        if self.hooks.capturing:
+            mode = "  ·  DRIVING" if self.mapper.vehicle else ""
+            self.play_chip.config(text=f"● PLAYING{mode}", bg=GREEN, fg="white")
+        else:
+            self.play_chip.config(text=f"{config.key_label(self.cfg['toggle_key'])} = play",
+                                  bg=PAD, fg=INK)
+        self.connect_btn.config(text="Disconnect" if (self.link.connected or self.link.reconnecting)
+                                else "Connect")
+
+    def _scan(self):
+        if not self.link.connected:
+            def done(found):
+                for d in found or []:
+                    self.consoles[d["host-ip"]] = d
+                ips = list(self.consoles)
+                self.host_box.config(values=ips)
+                if not self.host_var.get() and ips:
+                    self.host_var.set(ips[0])
+                    self._host_changed()
+                self._paint_top_status()
+                self._paint_info()
+            self._bg(rp.find_consoles, done, quiet=True)
+        self.root.after(5000, self._scan)
+
+    def _paint_top_status(self):
+        if self.link.connected or self.link.reconnecting:
+            self.top_status.config(text=self.conn_state, fg=GREEN if self.link.connected else AMBER)
+            return
+        d = self.consoles.get(self.host_var.get().strip())
+        if d:
+            on = d.get("status-code") == 200
+            self.top_status.config(text=f"{d.get('host-name', 'PS5')} · {'ready' if on else 'rest mode'}",
+                                   fg=GREEN if on else AMBER)
+        elif self.consoles:
+            self.top_status.config(text=f"found {len(self.consoles)} PS5 on the network", fg=MUTED)
+        else:
+            self.top_status.config(text=self.conn_state if self.conn_state.startswith(("Error", "Disc"))
+                                   else "scanning, no PS5 yet", fg=MUTED)
+
+    def _host_changed(self):
+        host = self.host_var.get().strip()
+        if host != self.cfg.get("host"):
+            self.cfg["host"] = host
+            config.save(self.cfg)
+            self._refresh_account()
+        self._paint_top_status()
+        self._paint_info()
+
+    def _refresh_account(self):
+        user, host = self.cfg.get("user"), self.cfg.get("host")
+        self.linked = None
+        if not user or not host:
+            self._paint_info()
+            return
+
+        def done(ok):
+            self.linked = ok
+            self._paint_info()
+        self._bg(lambda: rp.is_linked(host, user), done, quiet=True)
+
+    # ================= poll / hotkeys =================
     def _poll(self):
         try:
             while True:
                 kind, val = self.ui_q.get_nowait()
                 if kind == "status":
-                    ok = val == "CONNECTED"
-                    self.status_lbl.config(text=val, foreground="#080" if ok else "#a00")
+                    self.conn_state = val
                     if not self.link.connected and not self.link.reconnecting \
                             and self.hooks.capturing:
                         self._set_capture(False)
+                    if val == "CONNECTED":
+                        self.conn_state = "connected"
+                    self._paint_top_status()
+                    self._paint_info()
                 elif kind == "capture":
-                    self._paint_capture()
+                    self._paint_info()
                     self._tray_state(self.hooks.capturing)
-                    if self.hooks.capturing:
+                    if self.hooks.capturing and self.cfg.get("hide_on_play", True):
                         self.hide()
                 elif kind == "call":
                     val()
@@ -331,21 +754,7 @@ class App:
         self._show_live()
         self.root.after(50, self._poll)
 
-    def _mark(self, text):
-        if self.link.plog:
-            self.link.plog.note(text.upper())
-            self.status_lbl.config(text=f"Marked: {text}")
-        else:
-            self.status_lbl.config(text="Connect first")
-
-    def _open_logs(self):
-        try:
-            os.startfile(config.config_dir())  # pylint: disable=no-member
-        except Exception:  # pylint: disable=broad-except
-            messagebox.showinfo(APP, config.config_dir())
-
     def _show_live(self):
-        """Show which buttons are being held right now (to spot stuck ones)."""
         if self.root.state() == "withdrawn":
             return
         btns = sorted(self.mapper._refs)  # pylint: disable=protected-access
@@ -357,28 +766,18 @@ class App:
             parts.append("stick-grab")
         self.live_lbl.config(text="Sending: " + (", ".join(parts) if parts else "nothing"))
 
-    def _paint_capture(self):
-        if self.hooks.capturing:
-            mode = "VEHICLE" if self.mapper.vehicle else "ON FOOT"
-            if self.mapper.minigame:
-                mode += " + STICK"
-            elif self.mapper.vehicle and self.mapper.hotwire_phase:
-                mode += " (hotwire)"
-            self.capture_lbl.config(text=f"CAPTURE ON - {mode}", bg="#0a7d2c")
-        else:
-            self.capture_lbl.config(text="CAPTURE OFF", bg="#444")
-
-    # ---------- hotkeys (called from hook thread) ----------
     def toggle_capture(self):
         if not self.hooks.capturing and not (self.link.connected or self.link.reconnecting):
-            beep(False)
+            if self.cfg.get("beeps", True):
+                beep(False)
             self.ui_q.put(("status", "Connect to the PS5 first"))
             return
         self._set_capture(not self.hooks.capturing)
 
     def _set_capture(self, on: bool):
         self.hooks.set_capture(on)
-        beep(on)
+        if self.cfg.get("beeps", True):
+            beep(on)
         self.ui_q.put(("capture", None))
 
     def toggle_minigame(self, on: bool):
@@ -392,7 +791,7 @@ class App:
             self.mapper.set_vehicle(not self.mapper.vehicle)
         self.ui_q.put(("capture", None))
 
-    # ---------- actions ----------
+    # ================= actions =================
     def _bg(self, work, done=None, fail_title="Error", quiet=False):
         def run():
             try:
@@ -407,40 +806,23 @@ class App:
                 self.ui_q.put(("call", lambda: messagebox.showerror(fail_title, msg)))
         threading.Thread(target=run, daemon=True).start()
 
-    def find(self):
-        self.status_lbl.config(text="Searching...")
-
-        def done(found):
-            if not found:
-                self.status_lbl.config(text="No console found - type the IP (PS5: Settings > Network > Connection Status)")
-                return
-            ps5 = [d for d in found if d.get("host-type") == "PS5"] or found
-            self.host_var.set(ps5[0]["host-ip"])
-            self._save_host()
-            self.status_lbl.config(text=f"Found {ps5[0].get('host-name')} ({ps5[0]['host-ip']})")
-            self._refresh_account()
-        self._bg(rp.find_consoles, done)
-
-    def _save_host(self):
-        self.cfg["host"] = self.host_var.get().strip()
-        config.save(self.cfg)
-
-    def _refresh_account(self):
-        user, host = self.cfg.get("user"), self.cfg.get("host")
-        if not user:
-            self.account_lbl.config(text="PSN account: not linked")
+    def connect_toggle(self):
+        if self.link.connected or self.link.reconnecting:
+            self.link.disconnect()
             return
-        self.account_lbl.config(text=f"PSN account: {user} (checking...)")
-
-        def done(ok):
-            self.account_lbl.config(text=f"PSN account: {user}" + ("  ✓ linked" if ok else "  - not linked to this PS5"))
-        if host:
-            self._bg(lambda: rp.is_linked(host, user), done)
+        self._host_changed()
+        if not self.cfg["host"]:
+            messagebox.showinfo(APP, "Pick your PS5 first (or type its IP).")
+            return
+        if not self.cfg.get("user"):
+            messagebox.showinfo(APP, "Pair with the PS5 first (Pair…).")
+            return
+        self.link.connect(self.cfg["host"], self.cfg["user"])
 
     def link_wizard(self):
-        self._save_host()
+        self._host_changed()
         if not self.cfg["host"]:
-            messagebox.showinfo(APP, "Find the PS5 first (or type its IP).")
+            messagebox.showinfo(APP, "Pick your PS5 first (or type its IP).")
             return
         messagebox.showinfo(APP, (
             "Step 1 of 2: a browser window will open.\n\n"
@@ -466,34 +848,110 @@ class App:
         def done(name):
             self.cfg["user"] = name
             config.save(self.cfg)
-            messagebox.showinfo(APP, f"Linked {name} to the PS5. Press Connect.")
+            messagebox.showinfo(APP, f"Paired {name} with the PS5. Press Connect.")
             self._refresh_account()
-        self._bg(work, done, "Linking failed")
+        self._bg(work, done, "Pairing failed")
 
-    def connect(self):
-        self._save_host()
-        if not self.cfg["host"] or not self.cfg.get("user"):
-            messagebox.showinfo(APP, "Find the PS5 and link your account first.")
-            return
-        if self.link.connected:
-            return
-        self.link.connect(self.cfg["host"], self.cfg["user"])
+    def _mark(self, text):
+        if self.link.plog:
+            self.link.plog.note(text.upper())
+            self.info_sub.config(text=f"Marked: {text}")
+        else:
+            self.info_sub.config(text="Connect first, then mark the steps.")
 
-    def edit_cfg(self):
-        config.save(self.cfg)
+    def _open_logs(self):
         try:
-            os.startfile(config.config_path())  # pylint: disable=no-member
+            os.startfile(config.config_dir())  # pylint: disable=no-member
         except Exception:  # pylint: disable=broad-except
-            messagebox.showinfo(APP, config.config_path())
+            messagebox.showinfo(APP, config.config_dir())
 
-    def reload_cfg(self):
-        new = config.load()
-        self.cfg.clear()
-        self.cfg.update(new)
-        for key, var in self.sliders.items():
-            var.set(float(self.cfg["mouse"][key]))
-        self.inv_var.set(bool(self.cfg["mouse"].get("invert_y")))
-        messagebox.showinfo(APP, "Mapping reloaded.")
+    def _save_later(self):
+        if getattr(self, "_save_job", None):
+            self.root.after_cancel(self._save_job)
+        self._save_job = self.root.after(400, lambda: config.save(self.cfg))
+
+    # ---------- updates ----------
+    def _update_found(self, result):
+        if not result:
+            return
+        self._update = result
+        self.update_btn.config(text=f"Update to {result[0]}", bg=GREEN, fg="white")
+        self.update_btn.pack(side="left", padx=6, after=self.connect_btn)
+
+    def do_update(self):
+        ver, url = self._update
+        if not updater.can_self_update():
+            webbrowser.open(f"https://github.com/{updater.REPO}/releases/latest")
+            return
+        if not messagebox.askyesno(APP, f"Download version {ver} and restart Bengo Pad?"):
+            return
+        self.update_btn.config(text="Downloading...", state="disabled")
+
+        def prog(frac):
+            self.ui_q.put(("call", lambda: self.update_btn.config(text=f"Downloading... {int(frac * 100)}%")))
+        self._bg(lambda: updater.download_and_restart(url, prog), lambda _r: self.quit(), "Update failed")
+
+    # ---------- system tray ----------
+    def _start_tray(self):
+        self.tray = None
+        try:
+            import pystray
+            from PIL import Image, ImageDraw
+        except Exception:  # pylint: disable=broad-except
+            logging.exception("tray unavailable")
+            return
+
+        def dot(color):
+            img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+            d = ImageDraw.Draw(img)
+            d.ellipse((4, 4, 60, 60), fill=color)
+            d.text((22, 20), "B", fill="white")
+            return img
+        self._icons = {True: dot("#1f9d55"), False: dot("#4b3fd8")}
+        menu = pystray.Menu(
+            pystray.MenuItem("Show Bengo Pad", lambda *_: self.ui_q.put(("call", self.show)), default=True),
+            pystray.MenuItem("Quit", lambda *_: self.ui_q.put(("call", self.quit))))
+        self.tray = pystray.Icon("BengoPad", self._icons[False], "Bengo Pad", menu)
+        self.tray.run_detached()
+
+    def _tray_state(self, on: bool):
+        if self.tray:
+            self.tray.icon = self._icons[on]
+            self.tray.title = f"Bengo Pad - {'playing' if on else 'stopped'}"
+
+    def hide(self):
+        if self.tray:
+            self.root.withdraw()
+
+    def show(self):
+        self.root.deiconify()
+        self.root.lift()
+        self.root.focus_force()
+
+    # ---------- clipboard (works with Hebrew keyboard layout too) ----------
+    def _fix_clipboard_keys(self):
+        actions = {86: "<<Paste>>", 67: "<<Copy>>", 88: "<<Cut>>"}
+
+        def on_ctrl(event):
+            if event.keysym.lower() in ("v", "c", "x", "a"):
+                return None
+            if event.keycode in actions:
+                event.widget.event_generate(actions[event.keycode])
+                return "break"
+            return None
+
+        menu = tk.Menu(self.root, tearoff=0)
+
+        def on_right(event):
+            w = event.widget
+            menu.delete(0, "end")
+            for label, ev in (("Paste", "<<Paste>>"), ("Copy", "<<Copy>>"), ("Cut", "<<Cut>>")):
+                menu.add_command(label=label, command=lambda e=ev: w.event_generate(e))
+            menu.tk_popup(event.x_root, event.y_root)
+
+        for cls in ("Entry", "TEntry", "TCombobox"):
+            self.root.bind_class(cls, "<Control-KeyPress>", on_ctrl, add="+")
+            self.root.bind_class(cls, "<Button-3>", on_right, add="+")
 
     def quit(self):
         if self.tray:
