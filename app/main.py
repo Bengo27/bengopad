@@ -15,7 +15,7 @@ import config  # noqa: E402
 from mapper import Mapper  # noqa: E402
 
 APP = "Bengo Pad"
-VERSION = "0.6.5"
+VERSION = "0.7.0"
 
 try:
     ctypes.windll.shcore.SetProcessDpiAwareness(2)
@@ -51,6 +51,7 @@ class App:
         self.mapper = Mapper(self.cfg)
         self.ui_q = queue.Queue()
         self.link = rp.Link(self.mapper, lambda s: self.ui_q.put(("status", s)))
+        self.link.log_dir = config.config_dir()
         self.hooks = InputHooks(self.mapper, self.toggle_capture, self.toggle_vehicle,
                                 self.cfg, self.toggle_minigame)
 
@@ -198,6 +199,13 @@ class App:
         self.status_lbl.pack(anchor="w", padx=4, pady=3)
         self.live_lbl = ttk.Label(box, text="Sending: -", foreground="#555")
         self.live_lbl.pack(anchor="w", padx=4, pady=(0, 3))
+        trow = ttk.Frame(box)
+        trow.pack(fill="x", pady=(0, 3))
+        ttk.Label(trow, text="Car test:", foreground="#a60").pack(side="left", padx=4)
+        for label in ("On foot", "In car", "Driving", "Out of car"):
+            ttk.Button(trow, text=label, width=9,
+                       command=lambda t=label: self._mark(t)).pack(side="left", padx=1)
+        ttk.Button(trow, text="Log folder", command=self._open_logs).pack(side="right", padx=4)
 
         mbox = ttk.LabelFrame(self.root, text="Mouse -> right stick")
         mbox.pack(fill="x", **pad)
@@ -322,6 +330,19 @@ class App:
             pass
         self._show_live()
         self.root.after(50, self._poll)
+
+    def _mark(self, text):
+        if self.link.plog:
+            self.link.plog.note(text.upper())
+            self.status_lbl.config(text=f"Marked: {text}")
+        else:
+            self.status_lbl.config(text="Connect first")
+
+    def _open_logs(self):
+        try:
+            os.startfile(config.config_dir())  # pylint: disable=no-member
+        except Exception:  # pylint: disable=broad-except
+            messagebox.showinfo(APP, config.config_dir())
 
     def _show_live(self):
         """Show which buttons are being held right now (to spot stuck ones)."""

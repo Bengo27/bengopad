@@ -1,5 +1,6 @@
 """Remote Play connection that only sends controller input (video is ignored)."""
 import asyncio
+import os
 import logging
 import threading
 import time
@@ -57,6 +58,53 @@ def is_linked(host: str, user: str) -> bool:
         return False
 
 
+class PacketLog:
+    """Diagnostic log of everything the PS5 sends besides video/audio.
+
+    Used to find out what changes when you get into a car (trigger effects,
+    rumble, ...). File: %APPDATA%\\BengoPad\\packets.txt
+    """
+
+    NAMES = {0: "protobuf", 1: "protobuf?", 7: "RUMBLE", 9: "PAD_INFO",
+             11: "TRIGGER_EFFECTS"}
+
+    def __init__(self, path):
+        self.path = path
+        self.t0 = time.perf_counter()
+        self.counts = {}
+        self._lock = threading.Lock()
+        self._f = open(path, "w", encoding="utf-8")  # pylint: disable=consider-using-with
+        self._f.write("Bengo Pad packet log\n")
+
+    def _w(self, line):
+        with self._lock:
+            if self._f:
+                self._f.write(f"{time.perf_counter() - self.t0:9.3f}  {line}\n")
+                self._f.flush()
+
+    def packet(self, kind, dtype, channel, data):
+        key = (kind, dtype)
+        n = self.counts.get(key, 0) + 1
+        self.counts[key] = n
+        if kind == "data" and dtype in (0, 1) and n > 30:
+            return  # protobuf keep-alives: log only the first few
+        name = self.NAMES.get(dtype, "?") if kind == "data" else f"header 0x{dtype:02x}"
+        self._w(f"RECV {kind:6} type={dtype:<3} {name:16} ch={channel:<3} "
+                f"len={len(data):<4} {bytes(data[:40]).hex()}")
+
+    def sent(self, button, pressed):
+        self._w(f"SENT {button} {'down' if pressed else 'up'}")
+
+    def note(self, text):
+        self._w(f"---- {text}")
+
+    def close(self):
+        with self._lock:
+            if self._f:
+                self._f.close()
+                self._f = None
+
+
 def _clamp(point):
     return tuple(max(-1.0, min(1.0, float(v))) for v in point)
 
@@ -81,6 +129,8 @@ class Link:
         self._stop = threading.Event()
         self._last_state_sent = 0.0
         self._ok_since = 0
+        self.log_dir = None
+        self.plog = None
 
     def connect(self, host: str, user: str):
         self._stop.clear()
@@ -131,6 +181,11 @@ class Link:
             # Lowest video settings: we never show this video, Veyra does.
             session = self.device.create_session(
                 user, loop=self.loop, resolution="360p", fps="low", quality="very_low")
+            if session is not None and self.log_dir:
+                if self.plog:
+                    self.plog.close()
+                self.plog = PacketLog(os.path.join(self.log_dir, "packets.txt"))
+                session.packet_sniffer = self.plog.packet
             if session is None:
                 return "Account not linked to this PS5"
             self.on_status("Connecting to Remote Play...")
@@ -170,6 +225,8 @@ class Link:
         try:
             for button, pressed in events:
                 ctrl.button(button, "press" if pressed else "release")
+                if self.plog:
+                    self.plog.sent(button, pressed)
             ctrl.stick("left", point=left)
             ctrl.stick("right", point=right)
             before = ctrl._sequence_state  # pylint: disable=protected-access

@@ -469,7 +469,9 @@ class Chunk(PacketSection):
                 params.pop("payload")
                 params["tsn"] = unpack_from("!I", payload, 0)[0]
                 params["channel"] = unpack_from("!H", payload, 4)[0]
-                # Padding 3 Bytes?
+                # 2 zero bytes, then the data type (0 = protobuf,
+                # 7 = rumble, 9 = pad info, 11 = trigger effects)
+                params["data_type"] = payload[8] if len(payload) > 8 else 0
                 params["data"] = bytes(payload[9:])
                 return None
         tsn = kwargs.get("tsn")
@@ -948,12 +950,15 @@ class FeedbackState(PacketSection):
                 buf,
                 FeedbackState.LENGTH - 3,
                 0,
-                1,  # 1 DS4; 0 DualSense
+                0 if DUALSENSE else 1,  # 1 DS4; 0 DualSense
             )
 
     @property
     def length(self) -> int:
         return self.LENGTH if self.host_type == TYPE_PS5 else self.LENGTH - 3
+
+
+DUALSENSE = True  # Bengo Pad: report a DualSense so the PS5 sends trigger effects
 
 
 class FeedbackEvent(PacketSection):

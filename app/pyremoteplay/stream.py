@@ -260,6 +260,9 @@ class RPStream:
                 else:
                     self._test.recv_mtu(msg)
         else:
+            sniff = getattr(self._session, "packet_sniffer", None)
+            if sniff and msg and msg[0] not in (Header.Type.CONTROL,):
+                sniff("header", msg[0], -1, bytes(msg[:64]))
             if not self._av_handler.has_receiver:
                 self._handle_later(msg)
             else:
@@ -307,7 +310,12 @@ class RPStream:
         """Handle Data."""
         params = packet.params
         self._send_data_ack(params["tsn"])
-        self._proto.handle(params["data"])
+        dtype = params.get("data_type", 0)
+        sniff = getattr(self._session, "packet_sniffer", None)
+        if sniff:
+            sniff("data", dtype, params.get("channel", -1), params["data"])
+        if dtype in (0, 1):
+            self._proto.handle(params["data"])
 
     def _recv_data_ack(self, packet: Packet):
         """Handle data ack."""
