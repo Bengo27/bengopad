@@ -124,6 +124,17 @@ class ProtoHandler:
         # log_bytes("Proto Send", msg)
         self._stream.send_data(msg, chunk_flag, channel, proto=True)
 
+    def _send_controller_connection(self):
+        """Bengo Pad: tell the PS5 a DualSense is connected (like chiaki-ng),
+        so it sends adaptive-trigger effects and haptics.
+
+        Encoded by hand: this old takion.proto has no DUALSENSE (= 7) enum.
+        TakionMessage{type=CONTROLLERCONNECTION(21),
+                      controller_connection_payload{id=0, connected=1, type=7}}
+        """
+        data = bytes([0x08, 0x15, 0xB2, 0x01, 0x06, 0x08, 0x00, 0x10, 0x01, 0x18, 0x07])
+        self._stream.send_data(data, 1, 1, proto=True)
+
     def _parse_streaminfo(self, msg, video_header: bytes):
         info = {
             "video_header": video_header,
@@ -157,6 +168,9 @@ class ProtoHandler:
             msg = ProtoHandler.message()
             msg.type = msg.PayloadType.STREAMINFOACK
             self._ack(msg, channel)
+            if not getattr(self, "_sent_pad", False):
+                self._sent_pad = True
+                self._send_controller_connection()
 
         elif p_type == "BANG" and not self._recv_bang:
             _LOGGER.debug("RECV Bang")

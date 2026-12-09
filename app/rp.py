@@ -108,8 +108,9 @@ class PacketLog:
         key = (kind, dtype)
         n = self.counts.get(key, 0) + 1
         self.counts[key] = n
-        if kind == "data" and dtype in (0, 1) and n > 30:
-            return  # protobuf keep-alives: log only the first few
+        if kind == "data" and dtype in (0, 1) and bytes(data[:2]) in (b"\x08\x03", b"\x08\x01") \
+                and n > 30:
+            return  # heartbeats: log only the first few
         name = self.NAMES.get(dtype, "?") if kind == "data" else f"header 0x{dtype:02x}"
         self._w(f"RECV {kind:6} type={dtype:<3} {name:16} ch={channel:<3} "
                 f"len={len(data):<4} {bytes(data[:40]).hex()}")
