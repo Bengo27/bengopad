@@ -15,7 +15,7 @@ import config  # noqa: E402
 from mapper import Mapper  # noqa: E402
 
 APP = "Bengo Pad"
-VERSION = "0.8.2"
+VERSION = "0.8.3"
 
 try:
     ctypes.windll.shcore.SetProcessDpiAwareness(2)
@@ -428,7 +428,7 @@ class App:
         self.sliders = {}
         self._slider_lbls = {}
         for key, label, lo, hi, tip in [
-                ("sensitivity", "Sensitivity", 0.2, 5.0, "How fast the camera turns"),
+                ("sensitivity", "Sensitivity", 0.1, 8.0, "Slow moves. Max speed = game's Look Sensitivity"),
                 ("curve", "Curve", 0.4, 2.0, "1.0 = linear like a PC mouse, lower = snappier"),
                 ("anti_deadzone", "Anti-deadzone", 0.0, 0.4, "Raise if tiny movements do nothing"),
                 ("smoothing", "Smoothing", 0.0, 0.9, "0 = raw, higher = smoother")]:
@@ -541,7 +541,7 @@ class App:
             b = flat_button(g, self._extra_key_text(what), lambda w=what: self.rebind(w))
             b.grid(row=i, column=1, sticky="w", padx=14)
             self.extra_btns[what] = b
-        self.hide_var = tk.BooleanVar(value=self.cfg.get("hide_on_play", True))
+        self.hide_var = tk.BooleanVar(value=self.cfg.get("hide_when_playing", False))
         self.beep_var = tk.BooleanVar(value=self.cfg.get("beeps", True))
         tk.Checkbutton(box, text="Hide this window to the tray while playing", variable=self.hide_var,
                        bg=CARD, font=(FONT, 11), command=self._extras_changed).pack(anchor="w", padx=14)
@@ -574,7 +574,7 @@ class App:
         return config.key_label(key or "")
 
     def _extras_changed(self):
-        self.cfg["hide_on_play"] = self.hide_var.get()
+        self.cfg["hide_when_playing"] = self.hide_var.get()
         self.cfg["beeps"] = self.beep_var.get()
         config.save(self.cfg)
 
@@ -647,6 +647,7 @@ class App:
         self._refresh_mapping_views()
 
     def _refresh_mapping_views(self):
+        self._lit = set()
         self._draw_labels()
         self._fill_keys()
         self._fill_combos()
@@ -759,7 +760,7 @@ class App:
                 elif kind == "capture":
                     self._paint_info()
                     self._tray_state(self.hooks.capturing)
-                    if self.hooks.capturing and self.cfg.get("hide_on_play", True):
+                    if self.hooks.capturing and self.cfg.get("hide_when_playing", False):
                         self.hide()
                 elif kind == "call":
                     val()
@@ -768,10 +769,33 @@ class App:
         self._show_live()
         self.root.after(50, self._poll)
 
+    def _light_pills(self, btns):
+        lit = set(btns)
+        if lit == getattr(self, "_lit", set()):
+            return
+        self._lit = lit
+        for btn in list(SPOTS) + list(INSIDE):
+            on = btn in lit
+            for item in self.cv.find_withtag(f"lbl_{btn}"):
+                kind = self.cv.type(item)
+                if kind == "polygon":
+                    self.cv.itemconfig(item, fill=GREEN if on else PILL)
+                elif kind == "text":
+                    self.cv.itemconfig(item, fill="white" if on and btn in SPOTS else
+                                       (GREEN if on else INK))
+
     def _show_live(self):
         if self.root.state() == "withdrawn":
             return
         btns = sorted(self.mapper._refs)  # pylint: disable=protected-access
+        if self._listening is None:
+            lit = list(btns)
+            lx, ly = self.mapper.left_stick()
+            if ly < -0.3: lit.append("LS_UP")
+            if ly > 0.3: lit.append("LS_DOWN")
+            if lx < -0.3: lit.append("LS_LEFT")
+            if lx > 0.3: lit.append("LS_RIGHT")
+            self._light_pills(lit)
         lx, ly = self.mapper.left_stick()
         parts = btns[:]
         if abs(lx) > 0.05 or abs(ly) > 0.05:

@@ -236,7 +236,7 @@ class Mapper:
             dx, dy = self._mdx, self._mdy
             self._mdx = self._mdy = 0.0
         dt = max(dt, 1e-4)
-        k = 0.0006 * float(m.get("sensitivity", 1.0))
+        k = 0.00035 * float(m.get("sensitivity", 1.0))
         tx, ty = dx / dt * k, dy / dt * k
         if m.get("invert_y"):
             ty = -ty

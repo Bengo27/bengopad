@@ -38,7 +38,7 @@ DEFAULTS = {
     "grab_right_key": "CAPSLOCK",
     "grab_left_key": "",
     "minigame_range": 250,
-    "hide_on_play": True,
+    "hide_when_playing": False,
     "beeps": True,
     "mouse": {
         "sensitivity": 1.0,
