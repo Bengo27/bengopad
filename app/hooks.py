@@ -146,6 +146,11 @@ class InputHooks:
             return 1
         if not self.capturing:
             return user32.CallNextHookEx(None, code, wparam, lparam)
+        marks = self.cfg.get("marker_keys", {})
+        if name in marks and getattr(self, "on_marker", None):
+            if down and not repeat:
+                self.on_marker(marks[name])
+            return 1
         if vk == VK.get(self.cfg.get("vehicle_key") or "-"):
             if down and not repeat:
                 self.on_vehicle()

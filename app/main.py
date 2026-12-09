@@ -15,7 +15,7 @@ import config  # noqa: E402
 from mapper import Mapper  # noqa: E402
 
 APP = "Bengo Pad"
-VERSION = "0.8.5"
+VERSION = "0.8.6"
 
 try:
     ctypes.windll.shcore.SetProcessDpiAwareness(2)
@@ -101,6 +101,7 @@ class App:
         self.link.log_dir = config.config_dir()
         self.hooks = InputHooks(self.mapper, self.toggle_capture, self.toggle_vehicle,
                                 self.cfg, self.toggle_minigame)
+        self.hooks.on_marker = lambda t: self.ui_q.put(("call", lambda: self._mark(t, True)))
         self.consoles = {}          # ip -> discovery info
         self.linked = None
         self.conn_state = "Not connected"
@@ -560,8 +561,8 @@ class App:
         t.pack(fill="x", padx=18, pady=14)
         tk.Label(t, text="Car test (for automatic driving)", bg=CARD, fg=INK,
                  font=(FONT, 14, "bold")).pack(anchor="w")
-        tk.Label(t, text="Connect, then press each button right before doing that step in the game. "
-                 "Send the packets.txt file from the log folder.", bg=CARD, fg=MUTED,
+        tk.Label(t, text="While playing press F5 = on foot, F6 = in car, F7 = driving, "
+                 "F8 = out of car. Then send packets.txt from the log folder.", bg=CARD, fg=MUTED,
                  font=(FONT, 11)).pack(anchor="w", pady=(2, 8))
         tr = tk.Frame(t, bg=CARD)
         tr.pack(anchor="w")
@@ -896,10 +897,12 @@ class App:
             self._refresh_account()
         self._bg(work, done, "Pairing failed")
 
-    def _mark(self, text):
+    def _mark(self, text, from_key=False):
         if self.link.plog:
             self.link.plog.note(text.upper())
             self.info_sub.config(text=f"Marked: {text}")
+            if from_key:
+                beep(True)
         else:
             self.info_sub.config(text="Connect first, then mark the steps.")
 

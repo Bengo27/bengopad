@@ -39,6 +39,8 @@ DEFAULTS = {
     "grab_left_key": "",
     "minigame_range": 250,
     "hide_when_playing": False,
+    # Car test markers that work while playing
+    "marker_keys": {"F5": "On foot", "F6": "In car", "F7": "Driving", "F8": "Out of car"},
     "beeps": True,
     "mouse": {
         "sensitivity": 1.0,
