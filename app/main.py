@@ -15,7 +15,7 @@ import config  # noqa: E402
 from mapper import Mapper  # noqa: E402
 
 APP = "Bengo Pad"
-VERSION = "0.8.4"
+VERSION = "0.8.5"
 
 try:
     ctypes.windll.shcore.SetProcessDpiAwareness(2)
@@ -127,7 +127,13 @@ class App:
         self.root.after(50, self._poll)
         self.root.after(300, self._scan)
         self._refresh_account()
-        self._bg(lambda: updater.check(VERSION), self._update_found, quiet=True)
+        self._check_updates()
+
+    def _check_updates(self):
+        """Look for a new version now and every 5 minutes."""
+        if not self._update:
+            self._bg(lambda: updater.check(VERSION), self._update_found, quiet=True)
+        self.root.after(5 * 60 * 1000, self._check_updates)
 
     # ================= layout =================
     def _style(self):
