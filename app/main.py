@@ -15,7 +15,7 @@ import config  # noqa: E402
 from mapper import Mapper  # noqa: E402
 
 APP = "Bengo Pad"
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 
 try:
     ctypes.windll.shcore.SetProcessDpiAwareness(2)
@@ -35,22 +35,25 @@ import updater  # noqa: E402
 from hooks import InputHooks  # noqa: E402
 
 # ---------- look ----------
-BG = "#0e1016"        # window
-SIDE = "#14171f"      # header bar
-CARD = "#181b24"      # panels
-CARD2 = "#1f2330"     # inputs / raised
-LINE = "#2a2f3d"
-INK = "#eef0f5"
-MUTED = "#8b91a3"
-ACCENT = "#ff6a2b"    # Bengo orange
-ACCENT_HI = "#ff8350"
-GREEN = "#2fd67b"
-AMBER = "#ffb020"
-RED = "#ff4d5e"
-PILL = "#232837"
-PAD = "#262b3a"
-BODY = "#151821"
-GLOW = "#ff6a2b"
+THEMES = {
+    "dark": dict(BG="#0e1016", SIDE="#14171f", CARD="#181b24", CARD2="#1f2330",
+                 LINE="#2a2f3d", INK="#eef0f5", MUTED="#8b91a3", ACCENT="#ff6a2b",
+                 ACCENT_HI="#ff8350", GREEN="#2fd67b", AMBER="#ffb020", RED="#ff4d5e",
+                 PILL="#232837", PAD="#262b3a", BODY="#151821", GLOW="#ff6a2b",
+                 CAVITY="#1a1e29", ON_ACCENT="#16100c", HOT="#3a2a12"),
+    "light": dict(BG="#eef1f6", SIDE="#ffffff", CARD="#ffffff", CARD2="#f3f5f9",
+                  LINE="#dde2ea", INK="#151821", MUTED="#6b7385", ACCENT="#f2561a",
+                  ACCENT_HI="#ff6a2b", GREEN="#17a85a", AMBER="#d98a00", RED="#e0364a",
+                  PILL="#ffffff", PAD="#e6eaf1", BODY="#fbfcfe", GLOW="#f2561a",
+                  CAVITY="#f0f3f8", ON_ACCENT="#ffffff", HOT="#fff1d6"),
+}
+
+
+def set_theme(name):
+    globals().update(THEMES.get(name, THEMES["dark"]))
+
+
+set_theme("dark")
 FONT = "Segoe UI"
 
 
@@ -70,7 +73,7 @@ def card(parent, **kw):
 
 def flat_button(parent, text, command, primary=False, **kw):
     bg = ACCENT if primary else CARD2
-    fg = "#16100c" if primary else INK
+    fg = ON_ACCENT if primary else INK
     b = tk.Button(parent, text=text, command=command, bg=bg, fg=fg, bd=0, relief="flat",
                   activebackground=ACCENT_HI if primary else PAD,
                   activeforeground=fg, font=(FONT, 11, "bold"),
@@ -98,6 +101,7 @@ INSIDE = {"L3": (355, 386), "R3": (545, 386)}   # text drawn on the sticks
 class App:
     def __init__(self):
         self.cfg = config.load()
+        set_theme(self.cfg.get("theme", "dark"))
         self.mapper = Mapper(self.cfg)
         self.ui_q = queue.Queue()
         self.link = rp.Link(self.mapper, lambda s: self.ui_q.put(("status", s)))
@@ -118,16 +122,6 @@ class App:
         self.root.minsize(1100, 780)
         self.root.configure(bg=BG)
         self.root.protocol("WM_DELETE_WINDOW", self.quit)
-        for w in ("Checkbutton", "Radiobutton"):
-            self.root.option_add(f"*{w}.foreground", INK)
-            self.root.option_add(f"*{w}.activeForeground", INK)
-            self.root.option_add(f"*{w}.selectColor", CARD2)
-        self.root.option_add("*Checkbutton.highlightThickness", 0)
-        self.root.option_add("*Radiobutton.highlightThickness", 0)
-        self.root.option_add("*Checkbutton.activeBackground", CARD)
-        self.root.option_add("*Radiobutton.activeBackground", CARD)
-        self.root.option_add("*Checkbutton.borderWidth", 0)
-        self.root.option_add("*Radiobutton.borderWidth", 0)
         self._style()
         self._build()
         self._fix_clipboard_keys()
@@ -146,6 +140,14 @@ class App:
 
     # ================= layout =================
     def _style(self):
+        self.root.configure(bg=BG)
+        for w in ("Checkbutton", "Radiobutton"):
+            self.root.option_add(f"*{w}.foreground", INK)
+            self.root.option_add(f"*{w}.activeForeground", INK)
+            self.root.option_add(f"*{w}.selectColor", CARD2)
+            self.root.option_add(f"*{w}.highlightThickness", 0)
+            self.root.option_add(f"*{w}.activeBackground", CARD)
+            self.root.option_add(f"*{w}.borderWidth", 0)
         st = ttk.Style(self.root)
         try:
             st.theme_use("clam")
@@ -177,14 +179,19 @@ class App:
         mark = tk.Canvas(logo, width=34, height=34, bg=SIDE, highlightthickness=0)
         mark.pack(side="left")
         mark.create_polygon(17, 2, 32, 10, 32, 24, 17, 32, 2, 24, 2, 10, fill=ACCENT, outline="")
-        mark.create_text(17, 17, text="B", fill="#16100c", font=(FONT, 15, "bold"))
+        mark.create_text(17, 17, text="B", fill=ON_ACCENT, font=(FONT, 15, "bold"))
         tk.Label(logo, text=" BENGO", bg=SIDE, fg=INK, font=(FONT, 16, "bold")).pack(side="left")
         tk.Label(logo, text="PAD", bg=SIDE, fg=ACCENT, font=(FONT, 16, "bold")).pack(side="left")
 
         tabs = tk.Frame(bar, bg=SIDE)
         tabs.pack(side="left", fill="y")
         tk.Label(bar, text=f"v{VERSION}", bg=SIDE, fg=MUTED,
-                 font=(FONT, 10)).pack(side="right", padx=22)
+                 font=(FONT, 10)).pack(side="right", padx=(8, 22))
+        dark = self.cfg.get("theme", "dark") == "dark"
+        tgl = tk.Label(bar, text="☀  Light" if dark else "☾  Dark", bg=CARD2, fg=INK,
+                       font=(FONT, 10, "bold"), padx=12, pady=5, cursor="hand2")
+        tgl.pack(side="right")
+        tgl.bind("<Button-1>", lambda _e: self.apply_theme("light" if dark else "dark"))
         tk.Frame(self.root, bg=LINE, height=1).pack(fill="x")
 
         self.pages = {}
@@ -216,7 +223,26 @@ class App:
             self.pages[name] = frame
         self.show_page("Controller")
 
+    def apply_theme(self, name):
+        """Switch dark / light: rebuild the window with the new colors."""
+        self.cfg["theme"] = name
+        config.save(self.cfg)
+        set_theme(name)
+        page = getattr(self, "_page", "Controller")
+        for w in self.root.winfo_children():
+            if not isinstance(w, tk.Toplevel):
+                w.destroy()
+        self._lit = set()
+        self._style()
+        self._build()
+        self.show_page(page)
+        self._paint_top_status()
+        self._paint_info()
+        if self._update:
+            self._update_found(self._update)
+
     def show_page(self, name):
+        self._page = name
         for n, f in self.pages.items():
             f.pack_forget()
             lbl, line = self.nav[n]
@@ -304,7 +330,7 @@ class App:
                           fill=PAD, outline="")
             c.create_text(fx + dx, fy + dy, text=ch, fill=MUTED, font=(FONT, 20))
         # sticks
-        c.create_oval(250, 310, 640, 470, fill="#1a1e29", outline="")
+        c.create_oval(250, 310, 640, 470, fill=CAVITY, outline="")
         for sx in (355, 545):
             c.create_oval(sx - 50, 336, sx + 50, 436, fill=PAD, outline="")
             c.create_oval(sx - 34, 352, sx + 34, 420, fill=CARD2, outline=LINE, width=2)
@@ -322,7 +348,7 @@ class App:
             [pts[0] + r, pts[1], pts[2] - r, pts[1], pts[2], pts[1], pts[2], pts[1] + r,
              pts[2], pts[5] - r, pts[2], pts[5], pts[2] - r, pts[5], pts[0] + r, pts[5],
              pts[0], pts[5], pts[0], pts[5] - r, pts[0], pts[1] + r, pts[0], pts[1]],
-            smooth=True, fill="#3a2a12" if hot else PILL, outline=AMBER if hot else LINE,
+            smooth=True, fill=HOT if hot else PILL, outline=AMBER if hot else LINE,
             width=2 if hot else 1, tags=(tag, "pill"))
         c.tag_raise(t)
         return bg
@@ -847,7 +873,7 @@ class App:
                     self.cv.itemconfig(item, fill=ACCENT if on else PILL,
                                        outline=ACCENT if on else LINE)
                 elif kind == "text":
-                    self.cv.itemconfig(item, fill="#16100c" if on and btn in SPOTS else
+                    self.cv.itemconfig(item, fill=ON_ACCENT if on and btn in SPOTS else
                                        (ACCENT if on else INK))
 
     def _show_live(self):
