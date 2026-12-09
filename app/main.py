@@ -15,7 +15,7 @@ import config  # noqa: E402
 from mapper import Mapper  # noqa: E402
 
 APP = "Bengo Pad"
-VERSION = "0.8.6"
+VERSION = "0.8.7"
 
 try:
     ctypes.windll.shcore.SetProcessDpiAwareness(2)
@@ -561,8 +561,8 @@ class App:
         t.pack(fill="x", padx=18, pady=14)
         tk.Label(t, text="Car test (for automatic driving)", bg=CARD, fg=INK,
                  font=(FONT, 14, "bold")).pack(anchor="w")
-        tk.Label(t, text="While playing press F5 = on foot, F6 = in car, F7 = driving, "
-                 "F8 = out of car. Then send packets.txt from the log folder.", bg=CARD, fg=MUTED,
+        tk.Label(t, text="While playing press 1 = on foot, 2 = in car, 3 = driving, "
+                 "4 = out of car. Then send packets.txt from the log folder.", bg=CARD, fg=MUTED,
                  font=(FONT, 11)).pack(anchor="w", pady=(2, 8))
         tr = tk.Frame(t, bg=CARD)
         tr.pack(anchor="w")
